@@ -1,0 +1,248 @@
+{
+  "schemaVersion": "0.1.0",
+  "machineId": "wolf_ai",
+  "title": "狼 AI 状态机",
+  "description": "狼默认巡逻，发现敌人后追击，进入攻击距离后攻击，低血量时逃跑。",
+  "startState": "patrol",
+  "actions": [
+    {
+      "id": "select_patrol_point",
+      "name": "选择巡逻点",
+      "description": "进入巡逻状态时，选择一个新的巡逻目标点。",
+      "unityComponent": "SelectPatrolPointAction"
+    },
+    {
+      "id": "patrol_move",
+      "name": "巡逻移动",
+      "description": "向当前巡逻点移动，到达后可重新选择下一个巡逻点。",
+      "unityComponent": "PatrolMoveAction"
+    },
+    {
+      "id": "lock_target",
+      "name": "锁定目标",
+      "description": "进入追击状态时，将感知到的敌人写入黑板。",
+      "unityComponent": "LockTargetAction"
+    },
+    {
+      "id": "chase_target",
+      "name": "追击目标",
+      "description": "持续向黑板里的目标移动。",
+      "unityComponent": "ChaseTargetAction"
+    },
+    {
+      "id": "attack_target",
+      "name": "攻击目标",
+      "description": "在攻击距离内执行攻击动作。",
+      "unityComponent": "AttackTargetAction"
+    },
+    {
+      "id": "flee_to_safe_position",
+      "name": "逃到安全点",
+      "description": "低血量时远离敌人或移动到安全位置。",
+      "unityComponent": "FleeToSafePositionAction"
+    }
+  ],
+  "conditions": [
+    {
+      "id": "low_health",
+      "name": "低血量",
+      "description": "当前生命值低于安全阈值。",
+      "unityComponent": "LowHealthCondition"
+    },
+    {
+      "id": "enemy_visible",
+      "name": "发现敌人",
+      "description": "感知范围内存在可见敌人。",
+      "unityComponent": "EnemyVisibleCondition"
+    },
+    {
+      "id": "target_in_attack_range",
+      "name": "目标进入攻击距离",
+      "description": "当前目标距离小于或等于攻击距离。",
+      "unityComponent": "TargetInAttackRangeCondition"
+    },
+    {
+      "id": "target_lost",
+      "name": "目标丢失",
+      "description": "当前目标不可见或已无效。",
+      "unityComponent": "TargetLostCondition"
+    },
+    {
+      "id": "safe_distance_reached",
+      "name": "到达安全距离",
+      "description": "与威胁目标的距离已经足够安全。",
+      "unityComponent": "SafeDistanceReachedCondition"
+    }
+  ],
+  "states": [
+    {
+      "id": "patrol",
+      "name": "巡逻",
+      "description": "在出生点附近随机巡逻，同时持续寻找敌人。",
+      "onEnterActions": ["select_patrol_point"],
+      "onUpdateActions": ["patrol_move"],
+      "onExitActions": []
+    },
+    {
+      "id": "chase",
+      "name": "追击",
+      "description": "发现敌人后锁定目标并持续追击。",
+      "onEnterActions": ["lock_target"],
+      "onUpdateActions": ["chase_target"],
+      "onExitActions": []
+    },
+    {
+      "id": "attack",
+      "name": "攻击",
+      "description": "目标在攻击距离内时持续攻击。",
+      "onEnterActions": [],
+      "onUpdateActions": ["attack_target"],
+      "onExitActions": []
+    },
+    {
+      "id": "flee",
+      "name": "逃跑",
+      "description": "低血量时远离敌人，直到到达安全距离。",
+      "onEnterActions": [],
+      "onUpdateActions": ["flee_to_safe_position"],
+      "onExitActions": []
+    }
+  ],
+  "transitions": [
+    {
+      "id": "patrol_to_flee",
+      "from": "patrol",
+      "to": "flee",
+      "description": "巡逻时如果低血量，优先逃跑。",
+      "conditionMode": "all",
+      "conditions": [
+        { "conditionId": "low_health", "expected": true }
+      ],
+      "priority": 100
+    },
+    {
+      "id": "patrol_to_chase",
+      "from": "patrol",
+      "to": "chase",
+      "description": "巡逻时发现敌人且血量安全，开始追击。",
+      "conditionMode": "all",
+      "conditions": [
+        { "conditionId": "enemy_visible", "expected": true },
+        { "conditionId": "low_health", "expected": false }
+      ],
+      "priority": 50
+    },
+    {
+      "id": "chase_to_flee",
+      "from": "chase",
+      "to": "flee",
+      "description": "追击中低血量，立即逃跑。",
+      "conditionMode": "all",
+      "conditions": [
+        { "conditionId": "low_health", "expected": true }
+      ],
+      "priority": 100
+    },
+    {
+      "id": "chase_to_attack",
+      "from": "chase",
+      "to": "attack",
+      "description": "追击目标进入攻击距离，切到攻击。",
+      "conditionMode": "all",
+      "conditions": [
+        { "conditionId": "target_in_attack_range", "expected": true }
+      ],
+      "priority": 70
+    },
+    {
+      "id": "chase_to_patrol",
+      "from": "chase",
+      "to": "patrol",
+      "description": "追击时目标丢失，回到巡逻。",
+      "conditionMode": "all",
+      "conditions": [
+        { "conditionId": "target_lost", "expected": true }
+      ],
+      "priority": 40
+    },
+    {
+      "id": "attack_to_flee",
+      "from": "attack",
+      "to": "flee",
+      "description": "攻击中低血量，立即逃跑。",
+      "conditionMode": "all",
+      "conditions": [
+        { "conditionId": "low_health", "expected": true }
+      ],
+      "priority": 100
+    },
+    {
+      "id": "attack_to_chase",
+      "from": "attack",
+      "to": "chase",
+      "description": "攻击时目标离开攻击距离但仍未丢失，继续追击。",
+      "conditionMode": "all",
+      "conditions": [
+        { "conditionId": "target_in_attack_range", "expected": false },
+        { "conditionId": "target_lost", "expected": false }
+      ],
+      "priority": 60
+    },
+    {
+      "id": "attack_to_patrol",
+      "from": "attack",
+      "to": "patrol",
+      "description": "攻击时目标丢失，回到巡逻。",
+      "conditionMode": "all",
+      "conditions": [
+        { "conditionId": "target_lost", "expected": true }
+      ],
+      "priority": 40
+    },
+    {
+      "id": "flee_to_patrol",
+      "from": "flee",
+      "to": "patrol",
+      "description": "到达安全距离且不再低血量，回到巡逻。",
+      "conditionMode": "all",
+      "conditions": [
+        { "conditionId": "safe_distance_reached", "expected": true },
+        { "conditionId": "low_health", "expected": false }
+      ],
+      "priority": 50
+    }
+  ],
+  "generation": {
+    "target": "unity-csharp",
+    "namespace": "Game.AI.Generated",
+    "outputDirectory": "unity/Assets/Scripts/AI/Generated",
+    "generatedClassName": "WolfAiStateMachineDefinition"
+  },
+  "constraints": {
+    "allowedOutputDirectories": [
+      "unity/Assets/Scripts/AI/Generated"
+    ],
+    "doNotModify": [
+      "unity/Assets/Scripts/AI/Core"
+    ],
+    "forbiddenApis": [
+      "System.IO",
+      "System.Reflection",
+      "System.Diagnostics.Process",
+      "UnityEditor"
+    ],
+    "mustUseInterfaces": [
+      "IStateMachineDefinitionProvider",
+      "IAiAction",
+      "IAiCondition"
+    ]
+  },
+  "ui": {
+    "layout": {
+      "patrol": { "x": 80, "y": 120 },
+      "chase": { "x": 360, "y": 120 },
+      "attack": { "x": 640, "y": 120 },
+      "flee": { "x": 360, "y": 340 }
+    }
+  }
+}

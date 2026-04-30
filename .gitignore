@@ -1,0 +1,17 @@
+.DS_Store
+*.log
+node_modules/
+dist/
+coverage/
+mcp-orchestrator/out/
+
+# Unity generated folders
+Library/
+Temp/
+Obj/
+Build/
+Builds/
+Logs/
+UserSettings/
+.vs/
+.vscode/

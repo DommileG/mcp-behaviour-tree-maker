@@ -1,0 +1,247 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dommileg.github.io/mcp-state-machine-maker/state-machine.schema.json",
+  "title": "MCP State Machine Contract",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "machineId",
+    "title",
+    "description",
+    "startState",
+    "actions",
+    "conditions",
+    "states",
+    "transitions",
+    "generation",
+    "constraints"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "pattern": "^0\\.1\\.0$"
+    },
+    "machineId": {
+      "$ref": "#/$defs/id"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "startState": {
+      "$ref": "#/$defs/id"
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/action"
+      },
+      "default": []
+    },
+    "conditions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/condition"
+      },
+      "default": []
+    },
+    "states": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/state"
+      }
+    },
+    "transitions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/transition"
+      },
+      "default": []
+    },
+    "generation": {
+      "$ref": "#/$defs/generation"
+    },
+    "constraints": {
+      "$ref": "#/$defs/constraints"
+    },
+    "ui": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Web editor metadata. Code generation must not depend on this field."
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "stringList": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "description", "unityComponent"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string"
+        },
+        "unityComponent": {
+          "type": "string",
+          "description": "Expected MonoBehaviour component implementing IAiAction."
+        }
+      }
+    },
+    "condition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "description", "unityComponent"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string"
+        },
+        "unityComponent": {
+          "type": "string",
+          "description": "Expected MonoBehaviour component implementing IAiCondition."
+        }
+      }
+    },
+    "state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "description", "onEnterActions", "onUpdateActions", "onExitActions"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string"
+        },
+        "onEnterActions": {
+          "$ref": "#/$defs/stringList"
+        },
+        "onUpdateActions": {
+          "$ref": "#/$defs/stringList"
+        },
+        "onExitActions": {
+          "$ref": "#/$defs/stringList"
+        }
+      }
+    },
+    "conditionRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["conditionId", "expected"],
+      "properties": {
+        "conditionId": {
+          "$ref": "#/$defs/id"
+        },
+        "expected": {
+          "type": "boolean"
+        }
+      }
+    },
+    "transition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "from", "to", "description", "conditionMode", "conditions", "priority"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "from": {
+          "$ref": "#/$defs/id"
+        },
+        "to": {
+          "$ref": "#/$defs/id"
+        },
+        "description": {
+          "type": "string"
+        },
+        "conditionMode": {
+          "type": "string",
+          "enum": ["all", "any"]
+        },
+        "conditions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/conditionRef"
+          },
+          "default": []
+        },
+        "priority": {
+          "type": "integer"
+        }
+      }
+    },
+    "generation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "namespace", "outputDirectory", "generatedClassName"],
+      "properties": {
+        "target": {
+          "type": "string",
+          "enum": ["unity-csharp"]
+        },
+        "namespace": {
+          "type": "string",
+          "minLength": 1
+        },
+        "outputDirectory": {
+          "type": "string",
+          "minLength": 1
+        },
+        "generatedClassName": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Za-z0-9]*$"
+        }
+      }
+    },
+    "constraints": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allowedOutputDirectories", "doNotModify", "forbiddenApis", "mustUseInterfaces"],
+      "properties": {
+        "allowedOutputDirectories": {
+          "$ref": "#/$defs/stringList"
+        },
+        "doNotModify": {
+          "$ref": "#/$defs/stringList"
+        },
+        "forbiddenApis": {
+          "$ref": "#/$defs/stringList"
+        },
+        "mustUseInterfaces": {
+          "$ref": "#/$defs/stringList"
+        }
+      }
+    }
+  }
+}
