@@ -12,7 +12,7 @@ import {
   applyEdgeChanges,
   applyNodeChanges,
 } from '@xyflow/react';
-import { Copy, Download, FileJson, LayoutGrid, Plus, RotateCcw, Sparkles } from 'lucide-react';
+import { Copy, Download, FileJson, LayoutGrid, Plus, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
 import '@xyflow/react/dist/style.css';
 import './styles.css';
 
@@ -30,6 +30,7 @@ const EDGE_COLLISION_EPSILON = 0.1;
 const CROSSING_COLOR_HUE = 177;
 const CROSSING_COLOR_SATURATION = 56;
 const CROSSING_COLOR_LIGHTNESS = 33;
+const HUE_OFFSET_BOOST = 1.4;
 
 const defaultSpec = {
   schemaVersion: '1.0.0',
@@ -552,8 +553,8 @@ function hasParallelOverlap(candidateSegments, others) {
 function getLaneColor(baseHue, hueOffsetStep, index, count) {
   const center = (count - 1) / 2;
   const hue = (baseHue + (index - center) * hueOffsetStep) % 360;
-  const saturation = Math.max(25, Math.min(80, CROSSING_COLOR_SATURATION + (index % 2 ? 4 : -4)));
-  const lightness = Math.max(20, Math.min(55, CROSSING_COLOR_LIGHTNESS + (index % 3 - 1) * 3));
+  const saturation = Math.max(25, Math.min(80, CROSSING_COLOR_SATURATION + (index % 2 ? 7 : -7)));
+  const lightness = Math.max(20, Math.min(55, CROSSING_COLOR_LIGHTNESS + (index % 3 - 1) * 6));
   return `hsl(${hue}, ${saturation}%, ${lightness}%)`;
 }
 
@@ -610,7 +611,8 @@ function getCrossingColors(edgeInfos) {
       continue;
     }
 
-    const offsetStep = Math.max(4, Math.min(12, 20 / Math.max(component.length, 1)));
+    const baseOffsetStep = 35 / Math.max(component.length, 1);
+    const offsetStep = Math.max(7, Math.min(21, baseOffsetStep * HUE_OFFSET_BOOST));
     component
       .sort((a, b) => a.id.localeCompare(b.id))
       .forEach((item, index) => {
@@ -1178,6 +1180,8 @@ function App() {
   const [selectedTransitionId, setSelectedTransitionId] = useState('');
   const [outputMode, setOutputMode] = useState('prompt');
   const [jsonDraft, setJsonDraft] = useState(() => JSON.stringify(loadSpec(), null, 2));
+  const [flowInstance, setFlowInstance] = useState(null);
+  const [contextMenu, setContextMenu] = useState(null);
 
   const selectedState = spec.states.find((state) => state.id === selectedStateId);
   const selectedTransition = spec.transitions.find((transition) => transition.id === selectedTransitionId);
@@ -1195,6 +1199,16 @@ function App() {
   useEffect(() => {
     setEdges(specToEdges(spec, nodes));
   }, [nodes, spec]);
+
+  useEffect(() => {
+    const closeMenu = () => setContextMenu(null);
+    window.addEventListener('click', closeMenu);
+    window.addEventListener('blur', closeMenu);
+    return () => {
+      window.removeEventListener('click', closeMenu);
+      window.removeEventListener('blur', closeMenu);
+    };
+  }, []);
 
   const updateTask = useCallback((patch) => {
     commitSpec({ ...spec, task: { ...spec.task, ...patch } });
@@ -1279,7 +1293,7 @@ function App() {
     setSelectedTransitionId(transition.id);
   }, [commitSpec, spec]);
 
-  const addState = useCallback(() => {
+  const createState = useCallback((position) => {
     const index = spec.states.length + 1;
     const id = `state_${index}`;
     const nextSpec = clone(spec);
@@ -1293,17 +1307,22 @@ function App() {
       requiredData: [],
       codexNotes: '',
     });
-    nextSpec.ui.statePositions[id] = { x: 80 + (index % 3) * 320, y: 80 + Math.floor(index / 3) * 240 };
+    nextSpec.ui.statePositions[id] = position || { x: 80 + (index % 3) * 320, y: 80 + Math.floor(index / 3) * 240 };
     setSelectedStateId(id);
+    setSelectedTransitionId('');
     commitSpec(nextSpec);
   }, [commitSpec, spec]);
 
-  const addTransition = useCallback(() => {
+  const addState = useCallback(() => {
+    createState();
+  }, [createState]);
+
+  const createTransition = useCallback((fromOverride) => {
     if (spec.states.length < 2) {
       return;
     }
 
-    const from = selectedStateId || spec.states[0].id;
+    const from = fromOverride || selectedStateId || spec.states[0].id;
     const to = spec.states.find((state) => state.id !== from)?.id || spec.states[0].id;
     const transition = {
       id: `${from}_to_${to}_${Date.now().toString(36)}`,
@@ -1316,7 +1335,85 @@ function App() {
     };
     commitSpec({ ...spec, transitions: [...spec.transitions, transition] });
     setSelectedTransitionId(transition.id);
+    setSelectedStateId(from);
   }, [commitSpec, selectedStateId, spec]);
+
+  const addTransition = useCallback(() => {
+    createTransition();
+  }, [createTransition]);
+
+  const deleteTransition = useCallback((transitionId) => {
+    const nextSpec = {
+      ...spec,
+      transitions: spec.transitions.filter((transition) => transition.id !== transitionId),
+    };
+    setSelectedTransitionId('');
+    commitSpec(nextSpec);
+  }, [commitSpec, spec]);
+
+  const deleteState = useCallback((stateId) => {
+    if (!stateId || stateId === anyNodeId) {
+      return;
+    }
+
+    const nextSpec = clone(spec);
+    nextSpec.states = nextSpec.states.filter((state) => state.id !== stateId);
+    nextSpec.transitions = nextSpec.transitions.filter((transition) => transition.from !== stateId && transition.to !== stateId);
+    delete nextSpec.ui.statePositions[stateId];
+
+    const nextSelectedState = nextSpec.states[0]?.id || '';
+    setSelectedStateId(nextSelectedState);
+    setSelectedTransitionId('');
+    commitSpec(nextSpec);
+  }, [commitSpec, spec]);
+
+  const getFlowMenuPosition = useCallback((event) => {
+    if (!flowInstance) {
+      return { x: 80, y: 80 };
+    }
+
+    return flowInstance.screenToFlowPosition({
+      x: event.clientX,
+      y: event.clientY,
+    });
+  }, [flowInstance]);
+
+  const openPaneMenu = useCallback((event) => {
+    event.preventDefault();
+    setContextMenu({
+      type: 'pane',
+      x: event.clientX,
+      y: event.clientY,
+      flowPosition: getFlowMenuPosition(event),
+    });
+  }, [getFlowMenuPosition]);
+
+  const openNodeMenu = useCallback((event, node) => {
+    event.preventDefault();
+    if (node.id !== anyNodeId) {
+      setSelectedStateId(node.id);
+    }
+    setSelectedTransitionId('');
+    setContextMenu({
+      type: 'node',
+      nodeId: node.id,
+      x: event.clientX,
+      y: event.clientY,
+      flowPosition: getFlowMenuPosition(event),
+    });
+  }, [getFlowMenuPosition]);
+
+  const openEdgeMenu = useCallback((event, edge) => {
+    event.preventDefault();
+    setSelectedTransitionId(edge.id);
+    setContextMenu({
+      type: 'edge',
+      edgeId: edge.id,
+      x: event.clientX,
+      y: event.clientY,
+      flowPosition: getFlowMenuPosition(event),
+    });
+  }, [getFlowMenuPosition]);
 
   const autoLayout = useCallback(() => {
     const nextSpec = clone(spec);
@@ -1430,9 +1527,14 @@ function App() {
             edges={edges}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
+            onInit={setFlowInstance}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
+            onPaneContextMenu={openPaneMenu}
+            onNodeContextMenu={openNodeMenu}
+            onEdgeContextMenu={openEdgeMenu}
+            onPaneClick={() => setContextMenu(null)}
             onNodeClick={(_, node) => {
               if (node.id !== anyNodeId) {
                 setSelectedStateId(node.id);
@@ -1448,6 +1550,47 @@ function App() {
             <Controls position="bottom-left" />
             <MiniMap nodeStrokeWidth={3} pannable zoomable />
           </ReactFlow>
+          {contextMenu && (
+            <div
+              className="context-menu"
+              style={{ left: contextMenu.x, top: contextMenu.y }}
+              onMouseDown={(event) => event.stopPropagation()}
+              onContextMenu={(event) => event.preventDefault()}
+            >
+              {(contextMenu.type === 'pane' || contextMenu.type === 'node') && (
+                <button type="button" onClick={() => {
+                  createState(contextMenu.flowPosition);
+                  setContextMenu(null);
+                }}>
+                  <Plus size={15} />添加状态
+                </button>
+              )}
+              {contextMenu.type === 'node' && contextMenu.nodeId !== anyNodeId && (
+                <button type="button" onClick={() => {
+                  createTransition(contextMenu.nodeId);
+                  setContextMenu(null);
+                }}>
+                  <Plus size={15} />从此状态添加转换
+                </button>
+              )}
+              {contextMenu.type === 'node' && contextMenu.nodeId !== anyNodeId && (
+                <button className="danger" type="button" onClick={() => {
+                  deleteState(contextMenu.nodeId);
+                  setContextMenu(null);
+                }}>
+                  <Trash2 size={15} />删除状态
+                </button>
+              )}
+              {contextMenu.type === 'edge' && (
+                <button className="danger" type="button" onClick={() => {
+                  deleteTransition(contextMenu.edgeId);
+                  setContextMenu(null);
+                }}>
+                  <Trash2 size={15} />删除转换
+                </button>
+              )}
+            </div>
+          )}
         </section>
 
         <aside className="right-pane">
