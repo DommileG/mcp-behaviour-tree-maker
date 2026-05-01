@@ -183,6 +183,7 @@ textarea {
 .state-node,
 .any-node {
   width: 270px;
+  position: relative;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: #fff;
@@ -265,6 +266,15 @@ textarea {
   height: 11px;
   border: 2px solid #fff;
   background: var(--accent);
+  margin: 0;
+}
+
+.flow-handle.in {
+  left: -6px;
+}
+
+.flow-handle.out {
+  right: -6px;
 }
 
 .any-node .flow-handle {

@@ -1,8 +1,9 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Background,
   Controls,
+  BaseEdge,
   Handle,
   MarkerType,
   MiniMap,
@@ -17,6 +18,17 @@ import './styles.css';
 
 const storageKey = 'unity-ai-prompt-graph:react-v1';
 const anyNodeId = '__any__';
+const EDGE_BORDER_RADIUS = 48;
+const EDGE_OFFSET = 36;
+const EDGE_LANE_DISTANCE = 14;
+const EDGE_MAX_LANES = 12;
+const STATE_NODE_WIDTH = 270;
+const ANY_NODE_WIDTH = 190;
+const NODE_PORT_HEIGHT = 220;
+const EDGE_COLLISION_EPSILON = 0.1;
+const CROSSING_COLOR_HUE = 177;
+const CROSSING_COLOR_SATURATION = 56;
+const CROSSING_COLOR_LIGHTNESS = 33;
 
 const defaultSpec = {
   schemaVersion: '1.0.0',
@@ -184,6 +196,396 @@ function listText(items) {
   return items?.length ? items.map((item) => `- ${item}`).join('\n') : '- 无';
 }
 
+function getNodeWidthByType(nodeType) {
+  return nodeType === 'any' ? ANY_NODE_WIDTH : STATE_NODE_WIDTH;
+}
+
+function estimateHandleY(handleIndex, totalHandles) {
+  const count = Math.max(1, totalHandles);
+  const step = 1 / (count + 1);
+  return (handleIndex + 1) * step;
+}
+
+function getHandlePoint(node, isSource, handleIndex, handleTotal) {
+  if (!node) {
+    return null;
+  }
+
+  const width = getNodeWidthByType(node.type);
+  return {
+    x: node.position.x + (isSource ? width : 0),
+    y: node.position.y + NODE_PORT_HEIGHT * estimateHandleY(handleIndex, handleTotal),
+  };
+}
+
+function getHandleDirection(isSource) {
+  return isSource ? Position.Right : Position.Left;
+}
+
+function getHandleVector(position) {
+  if (position === Position.Left) {
+    return { x: -1, y: 0 };
+  }
+
+  if (position === Position.Right) {
+    return { x: 1, y: 0 };
+  }
+
+  if (position === Position.Top) {
+    return { x: 0, y: -1 };
+  }
+
+  return { x: 0, y: 1 };
+}
+
+function dedupePoints(points) {
+  return points.filter((point, index) => index === 0 || point.x !== points[index - 1].x || point.y !== points[index - 1].y);
+}
+
+function toSegments(points) {
+  const filtered = dedupePoints(points);
+  const segments = [];
+
+  for (let i = 1; i < filtered.length; i++) {
+    const a = filtered[i - 1];
+    const b = filtered[i];
+
+    if (Math.abs(a.x - b.x) < EDGE_COLLISION_EPSILON && Math.abs(a.y - b.y) < EDGE_COLLISION_EPSILON) {
+      continue;
+    }
+
+    segments.push({
+      x1: a.x,
+      y1: a.y,
+      x2: b.x,
+      y2: b.y,
+    });
+  }
+
+  return segments;
+}
+
+function isHorizontal(segment) {
+  return Math.abs(segment.y1 - segment.y2) < EDGE_COLLISION_EPSILON;
+}
+
+function isVertical(segment) {
+  return Math.abs(segment.x1 - segment.x2) < EDGE_COLLISION_EPSILON;
+}
+
+function overlapRange(a0, a1, b0, b1) {
+  const maxStart = Math.max(Math.min(a0, a1), Math.min(b0, b1));
+  const minEnd = Math.min(Math.max(a0, a1), Math.max(b0, b1));
+  return minEnd - maxStart;
+}
+
+function segmentsOverlapParallel(a, b) {
+  if (isHorizontal(a) && isHorizontal(b)) {
+    const overlap = overlapRange(a.x1, a.x2, b.x1, b.x2);
+    return Math.abs(a.y1 - b.y1) <= EDGE_COLLISION_EPSILON && overlap > EDGE_COLLISION_EPSILON;
+  }
+
+  if (isVertical(a) && isVertical(b)) {
+    const overlap = overlapRange(a.y1, a.y2, b.y1, b.y2);
+    return Math.abs(a.x1 - b.x1) <= EDGE_COLLISION_EPSILON && overlap > EDGE_COLLISION_EPSILON;
+  }
+
+  return false;
+}
+
+function buildRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPosition, centerX, centerY) {
+  const sourceDir = getHandleVector(sourcePosition);
+  const targetDir = getHandleVector(targetPosition);
+
+  const sourceGapped = {
+    x: sourcePoint.x + sourceDir.x * EDGE_OFFSET,
+    y: sourcePoint.y + sourceDir.y * EDGE_OFFSET,
+  };
+
+  const targetGapped = {
+    x: targetPoint.x + targetDir.x * EDGE_OFFSET,
+    y: targetPoint.y + targetDir.y * EDGE_OFFSET,
+  };
+
+  const finalCenterX = Number.isFinite(centerX) ? centerX : (sourceGapped.x + targetGapped.x) / 2;
+  const finalCenterY = Number.isFinite(centerY) ? centerY : (sourceGapped.y + targetGapped.y) / 2;
+
+  return [
+    sourcePoint,
+    sourceGapped,
+    { x: finalCenterX, y: sourceGapped.y },
+    { x: finalCenterX, y: targetGapped.y },
+    targetGapped,
+    targetPoint,
+  ];
+}
+
+function getPointDistance(a, b) {
+  return Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+}
+
+function pointAlongSegment(a, b, distanceFromA) {
+  const length = getPointDistance(a, b);
+  if (length <= EDGE_COLLISION_EPSILON) {
+    return { ...a };
+  }
+
+  const ratio = Math.max(0, Math.min(1, distanceFromA / length));
+  return {
+    x: a.x + (b.x - a.x) * ratio,
+    y: a.y + (b.y - a.y) * ratio,
+  };
+}
+
+function getRouteLabelPoint(points) {
+  let total = 0;
+
+  for (let i = 1; i < points.length; i += 1) {
+    total += getPointDistance(points[i - 1], points[i]);
+  }
+
+  const halfway = total / 2;
+  let travelled = 0;
+
+  for (let i = 1; i < points.length; i += 1) {
+    const a = points[i - 1];
+    const b = points[i];
+    const length = getPointDistance(a, b);
+
+    if (travelled + length >= halfway) {
+      return pointAlongSegment(a, b, halfway - travelled);
+    }
+
+    travelled += length;
+  }
+
+  return points[Math.floor(points.length / 2)] || { x: 0, y: 0 };
+}
+
+function isCollinear(a, b, c) {
+  return (Math.abs(a.x - b.x) < EDGE_COLLISION_EPSILON && Math.abs(b.x - c.x) < EDGE_COLLISION_EPSILON) ||
+    (Math.abs(a.y - b.y) < EDGE_COLLISION_EPSILON && Math.abs(b.y - c.y) < EDGE_COLLISION_EPSILON);
+}
+
+function getCornerPoint(corner, neighbor, distance) {
+  const length = getPointDistance(corner, neighbor);
+  if (length <= EDGE_COLLISION_EPSILON) {
+    return { ...corner };
+  }
+
+  const ratio = Math.min(1, distance / length);
+  return {
+    x: corner.x + (neighbor.x - corner.x) * ratio,
+    y: corner.y + (neighbor.y - corner.y) * ratio,
+  };
+}
+
+function roundedOrthogonalPath(points, radius = EDGE_BORDER_RADIUS) {
+  const filtered = dedupePoints(points);
+  if (!filtered.length) {
+    return '';
+  }
+
+  if (filtered.length === 1) {
+    return `M ${filtered[0].x} ${filtered[0].y}`;
+  }
+
+  let path = `M ${filtered[0].x} ${filtered[0].y}`;
+
+  for (let i = 1; i < filtered.length - 1; i += 1) {
+    const previous = filtered[i - 1];
+    const current = filtered[i];
+    const next = filtered[i + 1];
+
+    if (isCollinear(previous, current, next)) {
+      path += ` L ${current.x} ${current.y}`;
+      continue;
+    }
+
+    const cornerRadius = Math.min(
+      radius,
+      getPointDistance(previous, current) / 2,
+      getPointDistance(current, next) / 2,
+    );
+    const beforeCorner = getCornerPoint(current, previous, cornerRadius);
+    const afterCorner = getCornerPoint(current, next, cornerRadius);
+
+    path += ` L ${beforeCorner.x} ${beforeCorner.y} Q ${current.x} ${current.y} ${afterCorner.x} ${afterCorner.y}`;
+  }
+
+  const last = filtered[filtered.length - 1];
+  path += ` L ${last.x} ${last.y}`;
+  return path;
+}
+
+function getDominantAxis(sourcePoint, targetPoint, sourcePosition, targetPosition) {
+  const sourceDir = getHandleVector(sourcePosition);
+  const targetDir = getHandleVector(targetPosition);
+
+  const sourceGapped = {
+    x: sourcePoint.x + sourceDir.x * EDGE_OFFSET,
+    y: sourcePoint.y + sourceDir.y * EDGE_OFFSET,
+  };
+
+  const targetGapped = {
+    x: targetPoint.x + targetDir.x * EDGE_OFFSET,
+    y: targetPoint.y + targetDir.y * EDGE_OFFSET,
+  };
+
+  return Math.abs(targetGapped.x - sourceGapped.x) >= Math.abs(targetGapped.y - sourceGapped.y) ? 'horizontal' : 'vertical';
+}
+
+function segmentIntersects(a, b) {
+  const aHorizontal = isHorizontal(a);
+  const bHorizontal = isHorizontal(b);
+  const aVertical = isVertical(a);
+  const bVertical = isVertical(b);
+
+  if (aHorizontal && bVertical) {
+    const x = b.x1;
+    const y = a.y1;
+    return x >= Math.min(a.x1, a.x2) - EDGE_COLLISION_EPSILON && x <= Math.max(a.x1, a.x2) + EDGE_COLLISION_EPSILON &&
+      y >= Math.min(b.y1, b.y2) - EDGE_COLLISION_EPSILON && y <= Math.max(b.y1, b.y2) + EDGE_COLLISION_EPSILON;
+  }
+
+  if (aVertical && bHorizontal) {
+    const x = a.x1;
+    const y = b.y1;
+    return x >= Math.min(b.x1, b.x2) - EDGE_COLLISION_EPSILON && x <= Math.max(b.x1, b.x2) + EDGE_COLLISION_EPSILON &&
+      y >= Math.min(a.y1, a.y2) - EDGE_COLLISION_EPSILON && y <= Math.max(a.y1, a.y2) + EDGE_COLLISION_EPSILON;
+  }
+
+  return false;
+}
+
+function edgesCross(edgeA, edgeB) {
+  for (const segA of edgeA.segments) {
+    for (const segB of edgeB.segments) {
+      if (!segmentIntersects(segA, segB)) {
+        continue;
+      }
+
+      const ix = (isVertical(segA) ? segA.x1 : segB.x1);
+      const iy = (isVertical(segA) ? segB.y1 : segA.y1);
+      const intersection = `${ix.toFixed(2)},${iy.toFixed(2)}`;
+
+      if (!edgeA.pointKeySet.has(intersection) && !edgeB.pointKeySet.has(intersection)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function hasParallelOverlap(candidateSegments, others) {
+  for (const other of others) {
+    for (const a of candidateSegments) {
+      for (const b of other.segments) {
+        if (segmentsOverlapParallel(a, b)) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
+}
+
+function getLaneColor(baseHue, hueOffsetStep, index, count) {
+  const center = (count - 1) / 2;
+  const hue = (baseHue + (index - center) * hueOffsetStep) % 360;
+  const saturation = Math.max(25, Math.min(80, CROSSING_COLOR_SATURATION + (index % 2 ? 4 : -4)));
+  const lightness = Math.max(20, Math.min(55, CROSSING_COLOR_LIGHTNESS + (index % 3 - 1) * 3));
+  return `hsl(${hue}, ${saturation}%, ${lightness}%)`;
+}
+
+function getCrossingColors(edgeInfos) {
+  const adjacency = new Map();
+  const colorById = {};
+
+  edgeInfos.forEach((edge) => {
+    adjacency.set(edge.id, new Set());
+  });
+
+  for (let i = 0; i < edgeInfos.length; i++) {
+    for (let j = i + 1; j < edgeInfos.length; j++) {
+      if (!edgesCross(edgeInfos[i], edgeInfos[j])) {
+        continue;
+      }
+
+      adjacency.get(edgeInfos[i].id).add(edgeInfos[j].id);
+      adjacency.get(edgeInfos[j].id).add(edgeInfos[i].id);
+    }
+  }
+
+  const visited = new Set();
+
+  for (const edge of edgeInfos) {
+    if (visited.has(edge.id)) {
+      continue;
+    }
+
+    const component = [];
+    const stack = [edge.id];
+
+    while (stack.length) {
+      const current = stack.pop();
+
+      if (visited.has(current)) {
+        continue;
+      }
+
+      visited.add(current);
+      const currentEdge = edgeInfos.find((item) => item.id === current);
+      if (currentEdge) {
+        component.push(currentEdge);
+      }
+
+      adjacency.get(current).forEach((neighbor) => {
+        if (!visited.has(neighbor)) {
+          stack.push(neighbor);
+        }
+      });
+    }
+
+    if (component.length <= 1) {
+      continue;
+    }
+
+    const offsetStep = Math.max(4, Math.min(12, 20 / Math.max(component.length, 1)));
+    component
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .forEach((item, index) => {
+        colorById[item.id] = getLaneColor(CROSSING_COLOR_HUE, offsetStep, index, component.length);
+      });
+  }
+
+  return colorById;
+}
+
+function getTransitionCounts(spec) {
+  const outgoing = {};
+  const incoming = {};
+
+  spec.transitions.forEach((transition) => {
+    const fromId = transition.from === '*' ? anyNodeId : transition.from;
+    const toId = transition.to;
+
+    outgoing[fromId] = (outgoing[fromId] || 0) + 1;
+    incoming[toId] = (incoming[toId] || 0) + 1;
+  });
+
+  return { outgoing, incoming };
+}
+
+function buildHandleStyle(index, total) {
+  const count = Math.max(1, total);
+  return {
+    top: `${((index + 1) / (count + 1)) * 100}%`,
+  };
+}
+
 function normalizeSpec(input) {
   const spec = clone(input || defaultSpec);
   spec.task ||= clone(defaultSpec.task);
@@ -301,9 +703,21 @@ ${JSON.stringify(spec, null, 2)}
 
 function StateNode({ data, selected }) {
   const state = data.state;
+  const inPortCount = Math.max(1, data.ports?.incoming || 0);
+  const outPortCount = Math.max(1, data.ports?.outgoing || 0);
+
   return (
     <div className={`state-node ${selected ? 'selected' : ''}`}>
-      <Handle className="flow-handle in" type="target" position={Position.Left} />
+      {Array.from({ length: inPortCount }).map((_, index) => (
+        <Handle
+          key={`in-${index}`}
+          id={`in-${index}`}
+          className="flow-handle in"
+          type="target"
+          position={Position.Left}
+          style={buildHandleStyle(index, inPortCount)}
+        />
+      ))}
       <header>
         <span>{state.id}</span>
         <strong>{state.name}</strong>
@@ -315,19 +729,110 @@ function StateNode({ data, selected }) {
         <dt>Data</dt>
         <dd>{state.requiredData?.join(', ') || '无'}</dd>
       </dl>
-      <Handle className="flow-handle out" type="source" position={Position.Right} />
+      {Array.from({ length: outPortCount }).map((_, index) => (
+        <Handle
+          key={`out-${index}`}
+          id={`out-${index}`}
+          className="flow-handle out"
+          type="source"
+          position={Position.Right}
+          style={buildHandleStyle(index, outPortCount)}
+        />
+      ))}
     </div>
   );
 }
 
-function AnyNode({ selected }) {
+function AnyNode({ selected, data }) {
+  const outPortCount = Math.max(1, data?.ports?.outgoing || 0);
+
   return (
     <div className={`any-node ${selected ? 'selected' : ''}`}>
-      <Handle className="flow-handle out" type="source" position={Position.Right} />
+      {Array.from({ length: outPortCount }).map((_, index) => (
+        <Handle
+          key={`out-${index}`}
+          id={`out-${index}`}
+          className="flow-handle out"
+          type="source"
+          position={Position.Right}
+          style={buildHandleStyle(index, outPortCount)}
+        />
+      ))}
       <span>GLOBAL</span>
       <strong>Any State</strong>
       <p>全局转换源</p>
     </div>
+  );
+}
+
+function AvoidanceEdge({
+  id,
+  sourceX,
+  sourceY,
+  targetX,
+  targetY,
+  sourcePosition = Position.Right,
+  targetPosition = Position.Left,
+  label,
+  labelStyle,
+  labelShowBg,
+  labelBgStyle,
+  labelBgPadding,
+  labelBgBorderRadius,
+  markerEnd,
+  markerStart,
+  markerEndId,
+  markerStartId,
+  style,
+  data,
+  pathOptions,
+  interactionWidth,
+}) {
+  const fallbackPoints = buildRoutePoints(
+    { x: sourceX, y: sourceY },
+    { x: targetX, y: targetY },
+    sourcePosition,
+    targetPosition,
+    pathOptions?.centerX,
+    pathOptions?.centerY,
+  );
+  const routePoints = data?.routePoints?.length ? data.routePoints : fallbackPoints;
+  const labelPoint = getRouteLabelPoint(routePoints);
+  const path = roundedOrthogonalPath(routePoints, EDGE_BORDER_RADIUS);
+  const color = data?.color || style?.stroke || 'var(--accent)';
+
+  return (
+    <BaseEdge
+      id={id}
+      path={path}
+      labelX={labelPoint.x}
+      labelY={labelPoint.y}
+      label={label}
+      labelStyle={{
+        fill: color,
+        fontWeight: data?.isCrossing ? 700 : 500,
+        ...labelStyle,
+      }}
+      labelShowBg={labelShowBg}
+      labelBgStyle={{
+        fill: data?.isCrossing ? 'rgba(244, 250, 247, 0.96)' : 'rgba(255, 255, 255, 0.9)',
+        stroke: color,
+        strokeWidth: data?.isCrossing ? 1 : 0,
+        ...labelBgStyle,
+      }}
+      labelBgPadding={labelBgPadding}
+      labelBgBorderRadius={labelBgBorderRadius}
+      style={{
+        ...style,
+        stroke: color,
+        strokeWidth: data?.isCrossing ? 2.8 : 2.2,
+      }}
+      markerEnd={markerEnd}
+      markerStart={markerStart}
+      markerEndId={markerEndId}
+      markerStartId={markerStartId}
+      interactionWidth={interactionWidth}
+    />
   );
 }
 
@@ -336,12 +841,24 @@ const nodeTypes = {
   any: AnyNode,
 };
 
+const edgeTypes = {
+  avoid: AvoidanceEdge,
+};
+
 function specToNodes(spec) {
+  const { outgoing, incoming } = getTransitionCounts(spec);
+
   const nodes = spec.states.map((state) => ({
     id: state.id,
     type: 'state',
     position: spec.ui.statePositions[state.id] || { x: 0, y: 0 },
-    data: { state },
+    data: {
+      state,
+      ports: {
+        incoming: incoming[state.id] || 0,
+        outgoing: outgoing[state.id] || 0,
+      },
+    },
   }));
 
   if (spec.transitions.some((transition) => transition.from === '*')) {
@@ -349,30 +866,205 @@ function specToNodes(spec) {
       id: anyNodeId,
       type: 'any',
       position: spec.ui.statePositions[anyNodeId] || { x: -220, y: 370 },
-      data: {},
+      data: {
+        ports: {
+          outgoing: outgoing[anyNodeId] || 0,
+        },
+      },
     });
   }
 
   return nodes;
 }
 
-function specToEdges(spec) {
-  return spec.transitions.map((transition) => ({
-    id: transition.id,
-    source: transition.from === '*' ? anyNodeId : transition.from,
-    target: transition.to,
-    label: transition.condition,
-    data: { transition },
-    animated: transition.from === '*',
-    className: transition.from === '*' ? 'global-edge' : '',
-    type: 'smoothstep',
-    labelShowBg: true,
-    markerEnd: {
-      type: MarkerType.ArrowClosed,
-      width: 18,
-      height: 18,
-    },
-  }));
+function specToEdges(spec, nodes = []) {
+  const { outgoing, incoming } = getTransitionCounts(spec);
+  const nodeFallbacks = specToNodes(spec);
+  const nodeMap = new Map();
+
+  [...nodeFallbacks, ...nodes].forEach((node) => {
+    nodeMap.set(node.id, node);
+  });
+
+  const sourceCursor = {};
+  const targetCursor = {};
+
+  const candidates = spec.transitions.map((transition) => {
+    const source = transition.from === '*' ? anyNodeId : transition.from;
+    const target = transition.to;
+    const sourceCount = sourceCursor[source] || 0;
+    const targetCount = targetCursor[target] || 0;
+
+    sourceCursor[source] = sourceCount + 1;
+    targetCursor[target] = targetCount + 1;
+
+    const sourceNode = nodeMap.get(source);
+    const targetNode = nodeMap.get(target);
+
+    const sourcePoint = getHandlePoint(sourceNode, true, sourceCount, sourceNode?.data?.ports?.outgoing || outgoing[source] || 1);
+    const targetPoint = getHandlePoint(targetNode, false, targetCount, targetNode?.data?.ports?.incoming || incoming[target] || 1);
+
+    if (!sourcePoint || !targetPoint) {
+      return null;
+    }
+
+    const sourcePosition = getHandleDirection(true);
+    const targetPosition = getHandleDirection(false);
+    const dominantAxis = getDominantAxis(sourcePoint, targetPoint, sourcePosition, targetPosition);
+
+    return {
+      id: transition.id,
+      source,
+      target,
+      sourceHandle: `out-${sourceCount}`,
+      targetHandle: `in-${targetCount}`,
+      label: transition.condition,
+      data: { transition },
+      animated: transition.from === '*',
+      className: transition.from === '*' ? 'global-edge' : '',
+      type: 'avoid',
+      labelShowBg: true,
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        width: 18,
+        height: 18,
+      },
+      pathOptions: {
+        borderRadius: EDGE_BORDER_RADIUS,
+        offset: EDGE_OFFSET,
+        stepPosition: 0.5,
+      },
+      sourcePoint,
+      targetPoint,
+      sourcePosition,
+      targetPosition,
+      dominantAxis,
+      geometryLength: Math.abs(targetPoint.x - sourcePoint.x) + Math.abs(targetPoint.y - sourcePoint.y),
+    };
+  }).filter(Boolean);
+
+  const sorted = [...candidates].sort((a, b) => b.geometryLength - a.geometryLength);
+  const resolved = [];
+
+  for (const candidate of sorted) {
+    const sourceDir = getHandleVector(candidate.sourcePosition);
+    const targetDir = getHandleVector(candidate.targetPosition);
+    const sourceGapped = {
+      x: candidate.sourcePoint.x + sourceDir.x * EDGE_OFFSET,
+      y: candidate.sourcePoint.y + sourceDir.y * EDGE_OFFSET,
+    };
+    const targetGapped = {
+      x: candidate.targetPoint.x + targetDir.x * EDGE_OFFSET,
+      y: candidate.targetPoint.y + targetDir.y * EDGE_OFFSET,
+    };
+    const baseCenterX = (sourceGapped.x + targetGapped.x) / 2;
+    const baseCenterY = (sourceGapped.y + targetGapped.y) / 2;
+
+    const laneCandidates = [0];
+    for (let i = 1; i <= EDGE_MAX_LANES; i += 1) {
+      laneCandidates.push(i);
+      laneCandidates.push(-i);
+    }
+
+    let bestLane = 0;
+    let chosenSegments = [];
+    let chosenPoints = [];
+    let chosenCenterX = baseCenterX;
+    let chosenCenterY = baseCenterY;
+
+    for (const lane of laneCandidates) {
+      const centerX = candidate.dominantAxis === 'horizontal' ? baseCenterX : baseCenterX + lane * EDGE_LANE_DISTANCE;
+      const centerY = candidate.dominantAxis === 'horizontal' ? baseCenterY + lane * EDGE_LANE_DISTANCE : baseCenterY;
+      const points = buildRoutePoints(
+        candidate.sourcePoint,
+        candidate.targetPoint,
+        candidate.sourcePosition,
+        candidate.targetPosition,
+        centerX,
+        centerY,
+      );
+      const dedupedPoints = dedupePoints(points);
+      const segments = toSegments(dedupedPoints);
+
+      if (!hasParallelOverlap(segments, resolved)) {
+        bestLane = lane;
+        chosenPoints = dedupedPoints;
+        chosenSegments = segments;
+        chosenCenterX = centerX;
+        chosenCenterY = centerY;
+        break;
+      }
+    }
+
+    if (!chosenSegments.length) {
+      const fallbackPoints = dedupePoints(buildRoutePoints(candidate.sourcePoint, candidate.targetPoint, candidate.sourcePosition, candidate.targetPosition, baseCenterX, baseCenterY));
+      chosenPoints = fallbackPoints;
+      chosenSegments = toSegments(fallbackPoints);
+      chosenCenterX = baseCenterX;
+      chosenCenterY = baseCenterY;
+    }
+
+    const pointKeySet = new Set(chosenPoints.map((point) => `${point.x.toFixed(2)},${point.y.toFixed(2)}`));
+
+    resolved.push({
+      ...candidate,
+      lane: bestLane,
+      centerX: chosenCenterX,
+      centerY: chosenCenterY,
+      segments: chosenSegments,
+      pointKeySet,
+    });
+  }
+
+  const crossingColors = getCrossingColors(resolved);
+
+  return resolved.map((edge) => {
+    const color = crossingColors[edge.id] || 'var(--accent)';
+
+    return {
+      id: edge.id,
+      source: edge.source,
+      target: edge.target,
+      sourceHandle: edge.sourceHandle,
+      targetHandle: edge.targetHandle,
+      label: edge.label,
+      animated: edge.animated,
+      className: `${edge.className} ${crossingColors[edge.id] ? 'crossing-edge' : ''}`.trim(),
+      type: edge.type,
+      labelShowBg: edge.labelShowBg,
+      markerEnd: {
+        ...edge.markerEnd,
+        color,
+      },
+      sourcePosition: edge.sourcePosition,
+      targetPosition: edge.targetPosition,
+      pathOptions: {
+        ...edge.pathOptions,
+        centerX: edge.centerX,
+        centerY: edge.centerY,
+        borderRadius: EDGE_BORDER_RADIUS,
+      },
+      data: {
+        transition: edge.data.transition,
+        color,
+        isCrossing: Boolean(crossingColors[edge.id]),
+        routePoints: edge.segments.length ? chosenRoutePointsForEdge(edge) : [],
+      },
+    };
+  });
+}
+
+function chosenRoutePointsForEdge(edge) {
+  return edge.segments.length
+    ? dedupePoints(buildRoutePoints(
+      edge.sourcePoint,
+      edge.targetPoint,
+      edge.sourcePosition,
+      edge.targetPosition,
+      edge.centerX,
+      edge.centerY,
+    ))
+    : [];
 }
 
 function Field({ label, value, onChange, textarea = false, rows = 3 }) {
@@ -391,8 +1083,8 @@ function Field({ label, value, onChange, textarea = false, rows = 3 }) {
 
 function App() {
   const [spec, setSpec] = useState(loadSpec);
-  const [nodes, setNodes] = useState(() => specToNodes(loadSpec()));
-  const [edges, setEdges] = useState(() => specToEdges(loadSpec()));
+  const [nodes, setNodes] = useState(() => specToNodes(spec));
+  const [edges, setEdges] = useState(() => specToEdges(spec, specToNodes(spec)));
   const [selectedStateId, setSelectedStateId] = useState(spec.states[0]?.id || '');
   const [selectedTransitionId, setSelectedTransitionId] = useState('');
   const [outputMode, setOutputMode] = useState('prompt');
@@ -409,8 +1101,11 @@ function App() {
     setSpec(next);
     setJsonDraft(JSON.stringify(next, null, 2));
     setNodes(specToNodes(next));
-    setEdges(specToEdges(next));
   }, []);
+
+  useEffect(() => {
+    setEdges(specToEdges(spec, nodes));
+  }, [nodes, spec]);
 
   const updateTask = useCallback((patch) => {
     commitSpec({ ...spec, task: { ...spec.task, ...patch } });
@@ -645,6 +1340,7 @@ function App() {
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
