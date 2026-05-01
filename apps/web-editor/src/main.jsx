@@ -622,19 +622,19 @@ function canUseDirectTwoBendRoute(sourcePoint, targetPoint, sourcePosition, targ
   }
 
   if (sourcePosition === Position.Right && targetPosition === Position.Left) {
-    return targetPoint.x - sourcePoint.x >= EDGE_OFFSET * 2;
+    return targetPoint.x > sourcePoint.x;
   }
 
   if (sourcePosition === Position.Left && targetPosition === Position.Right) {
-    return sourcePoint.x - targetPoint.x >= EDGE_OFFSET * 2;
+    return sourcePoint.x > targetPoint.x;
   }
 
   if (sourcePosition === Position.Bottom && targetPosition === Position.Top) {
-    return targetPoint.y - sourcePoint.y >= EDGE_OFFSET * 2;
+    return targetPoint.y > sourcePoint.y;
   }
 
   if (sourcePosition === Position.Top && targetPosition === Position.Bottom) {
-    return sourcePoint.y - targetPoint.y >= EDGE_OFFSET * 2;
+    return sourcePoint.y > targetPoint.y;
   }
 
   return false;
@@ -664,13 +664,80 @@ function buildDirectTwoBendRoutePoints(sourcePoint, targetPoint, sourcePosition,
       targetPoint,
     ];
   const compressed = compressOrthogonalPoints(points);
-  const blockers = routeOptions.blockerBounds || [];
+  const blockers = (routeOptions.blockerBounds || [])
+    .map((bounds) => expandBounds(bounds, -EDGE_CARD_AVOIDANCE_MARGIN))
+    .filter(Boolean);
 
   if (countRouteBoundsHits(toSegments(compressed), blockers) > 0) {
     return [];
   }
 
   return compressed;
+}
+
+function buildCompactNearDetourRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPosition, routeOptions = {}) {
+  const dx = Math.abs(targetPoint.x - sourcePoint.x);
+  const dy = Math.abs(targetPoint.y - sourcePoint.y);
+
+  if (dx > EDGE_DIRECT_ROUTE_LIMIT || dy > EDGE_DIRECT_ROUTE_LIMIT) {
+    return [];
+  }
+
+  const sourceDir = getHandleVector(sourcePosition);
+  const targetDir = getHandleVector(targetPosition);
+  const laneOffset = Math.abs(routeOptions.lane || 0) * 4;
+  const stub = EDGE_CARD_ROUTE_MARGIN + laneOffset;
+  const sourceStub = {
+    x: sourcePoint.x + sourceDir.x * stub,
+    y: sourcePoint.y + sourceDir.y * stub,
+  };
+  const targetStub = {
+    x: targetPoint.x + targetDir.x * stub,
+    y: targetPoint.y + targetDir.y * stub,
+  };
+  const horizontalPorts = (sourcePosition === Position.Right || sourcePosition === Position.Left) &&
+    (targetPosition === Position.Right || targetPosition === Position.Left);
+  const blockers = (routeOptions.blockerBounds || [])
+    .map((bounds) => expandBounds(bounds, -EDGE_CARD_AVOIDANCE_MARGIN))
+    .filter(Boolean);
+  const corridorCandidates = horizontalPorts
+    ? [
+      Math.min(sourcePoint.y, targetPoint.y) - EDGE_CARD_ROUTE_MARGIN - laneOffset,
+      Math.max(sourcePoint.y, targetPoint.y) + EDGE_CARD_ROUTE_MARGIN + laneOffset,
+    ]
+    : [
+      Math.min(sourcePoint.x, targetPoint.x) - EDGE_CARD_ROUTE_MARGIN - laneOffset,
+      Math.max(sourcePoint.x, targetPoint.x) + EDGE_CARD_ROUTE_MARGIN + laneOffset,
+    ];
+
+  return corridorCandidates
+    .map((corridor) => {
+      const points = horizontalPorts
+        ? [
+          sourcePoint,
+          sourceStub,
+          { x: sourceStub.x, y: corridor },
+          { x: targetStub.x, y: corridor },
+          targetStub,
+          targetPoint,
+        ]
+        : [
+          sourcePoint,
+          sourceStub,
+          { x: corridor, y: sourceStub.y },
+          { x: corridor, y: targetStub.y },
+          targetStub,
+          targetPoint,
+        ];
+      const compressed = compressOrthogonalPoints(points);
+      const segments = toSegments(compressed);
+
+      return {
+        points: compressed,
+        score: countRouteBoundsHits(segments, blockers) * 100000 + getRouteLength(compressed),
+      };
+    })
+    .sort((a, b) => a.score - b.score)[0]?.points || [];
 }
 
 function chooseStrictCorridorY(sourceLanePoint, targetLanePoint, blockers, lane = 0) {
@@ -716,6 +783,12 @@ function buildStrictRoutePoints(sourcePoint, targetPoint, sourcePosition, target
 
   if (directPoints.length) {
     return directPoints;
+  }
+
+  const compactDetourPoints = buildCompactNearDetourRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPosition, routeOptions);
+
+  if (compactDetourPoints.length) {
+    return compactDetourPoints;
   }
 
   const sourceDir = getHandleVector(sourcePosition);
