@@ -21,8 +21,10 @@ const anyNodeId = '__any__';
 const EDGE_BORDER_RADIUS = 48;
 const EDGE_OFFSET = 36;
 const EDGE_LANE_DISTANCE = 14;
-const EDGE_MAX_LANES = 24;
+const EDGE_MAX_LANES = 40;
 const EDGE_NODE_CLEARANCE = 52;
+const EDGE_CARD_AVOIDANCE_MARGIN = 8;
+const EDGE_CARD_ROUTE_MARGIN = 10;
 const STATE_NODE_WIDTH = 480;
 const ANY_NODE_WIDTH = 260;
 const NODE_PORT_HEIGHT = 300;
@@ -439,7 +441,7 @@ function getGridSegmentClearanceCost(segment, blockers) {
       const overlap = overlapRange(segment.x1, segment.x2, bounds.left, bounds.right);
 
       if (overlap > EDGE_COLLISION_EPSILON) {
-        cost += Math.max(0, EDGE_NODE_CLEARANCE - Math.min(nearTop, nearBottom));
+        cost += Math.max(0, EDGE_CARD_ROUTE_MARGIN - Math.min(nearTop, nearBottom));
       }
     }
 
@@ -449,7 +451,7 @@ function getGridSegmentClearanceCost(segment, blockers) {
       const overlap = overlapRange(segment.y1, segment.y2, bounds.top, bounds.bottom);
 
       if (overlap > EDGE_COLLISION_EPSILON) {
-        cost += Math.max(0, EDGE_NODE_CLEARANCE - Math.min(nearLeft, nearRight));
+        cost += Math.max(0, EDGE_CARD_ROUTE_MARGIN - Math.min(nearLeft, nearRight));
       }
     }
   });
@@ -475,7 +477,7 @@ function buildGridRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPo
     y: targetPoint.y + targetDir.y * EDGE_OFFSET,
   };
   const laneOffset = Math.abs(routeOptions.lane || 0) * EDGE_LANE_DISTANCE;
-  const outerOffset = EDGE_NODE_CLEARANCE * 2 + laneOffset;
+  const outerOffset = EDGE_CARD_ROUTE_MARGIN * 2 + laneOffset;
   const minLeft = Math.min(...blockers.map((bounds) => bounds.left));
   const maxRight = Math.max(...blockers.map((bounds) => bounds.right));
   const minTop = Math.min(...blockers.map((bounds) => bounds.top));
@@ -498,8 +500,8 @@ function buildGridRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPo
   ];
 
   blockers.forEach((bounds) => {
-    xValues.push(bounds.left - EDGE_NODE_CLEARANCE, bounds.right + EDGE_NODE_CLEARANCE);
-    yValues.push(bounds.top - EDGE_NODE_CLEARANCE, bounds.bottom + EDGE_NODE_CLEARANCE);
+    xValues.push(bounds.left - EDGE_CARD_ROUTE_MARGIN, bounds.right + EDGE_CARD_ROUTE_MARGIN);
+    yValues.push(bounds.top - EDGE_CARD_ROUTE_MARGIN, bounds.bottom + EDGE_CARD_ROUTE_MARGIN);
   });
 
   const xCoords = uniqueSorted(xValues);
@@ -1498,7 +1500,7 @@ function specToEdges(spec, nodes = []) {
   });
 
   const blockerBounds = [...nodeMap.values()]
-    .map((node) => expandBounds(getNodeBounds(node), 36))
+    .map((node) => expandBounds(getNodeBounds(node), EDGE_CARD_AVOIDANCE_MARGIN))
     .filter(Boolean);
   const targetCursor = {};
 
@@ -1628,8 +1630,8 @@ function specToEdges(spec, nodes = []) {
         const crossingIntersections = countCrossingIntersections(segments, resolved, endpointKeySet);
         const score =
           endpointBacktracks * 10000000 +
+          parallelOverlaps * 1000000000 +
           boundsHits * 2000000 +
-          parallelOverlaps * 1000000 +
           crossingIntersections * 800 +
           Math.abs(lane) * 20 +
           (routeShape === 'corridorY' ? 8 : 0) +
