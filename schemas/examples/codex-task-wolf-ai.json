@@ -1,0 +1,61 @@
+{
+  "schemaVersion": "1.0.0",
+  "documentType": "unity-ai-codex-spec",
+  "task": {
+    "title": "EnemyCreature AI 状态机",
+    "targetObject": "EnemyCreature",
+    "targetModule": "Unity AI",
+    "goal": "创建一个可维护的敌人状态机，包含 Idle、Patrol、Chase、Attack、Dead。Codex 需要先扫描项目里已有的 Enemy、Health、Animator、Movement 相关脚本，再提出文件修改计划。",
+    "projectScanHints": [
+      "搜索 Enemy、Creature、StateMachine、Animator、Movement、Health 相关脚本。",
+      "检查是否已有状态机基类、移动组件、攻击组件和动画参数封装。",
+      "如果已有接口或服务，优先复用项目现有结构。"
+    ],
+    "implementationRequirements": [
+      "先输出计划修改的文件和原因，等待确认后再改代码。",
+      "不要直接重构全项目。",
+      "状态逻辑和 MonoBehaviour 生命周期保持分离。",
+      "不要每帧硬编码查找 Player。",
+      "优先使用已有组件和接口。"
+    ]
+  },
+  "states": [
+    {
+      "id": "idle",
+      "name": "Idle",
+      "purpose": "敌人静止等待，周期性检查附近是否有玩家。",
+      "enterAction": "停止移动，播放待机动画。",
+      "behavior": [
+        "保持原地不动。",
+        "每 2 秒检查一次玩家是否进入检测范围。"
+      ],
+      "exitAction": "清理待机计时器。",
+      "requiredData": ["playerDistance", "detectRange"],
+      "codexNotes": "如果项目已有感知组件，复用它，不要新写重复检测。"
+    },
+    {
+      "id": "chase",
+      "name": "Chase",
+      "purpose": "敌人发现玩家后持续追击。",
+      "enterAction": "锁定当前玩家目标。",
+      "behavior": [
+        "朝玩家移动。",
+        "持续更新目标位置。"
+      ],
+      "exitAction": "停止追击速度加成。",
+      "requiredData": ["playerTarget", "playerDistance"],
+      "codexNotes": "不要在状态内部每帧 FindGameObjectWithTag。"
+    }
+  ],
+  "transitions": [
+    {
+      "id": "idle_to_chase",
+      "from": "idle",
+      "to": "chase",
+      "condition": "玩家距离小于等于 8 米。",
+      "requiredData": ["playerDistance"],
+      "priority": 50,
+      "codexNotes": ""
+    }
+  ]
+}

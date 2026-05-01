@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dommileg.github.io/unity-ai-prompt-graph/ai-task-graph.schema.json",
+  "title": "Unity AI Codex Specification",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "documentType", "task", "states", "transitions"],
+  "properties": {
+    "schemaVersion": { "type": "string", "const": "1.0.0" },
+    "documentType": { "type": "string", "const": "unity-ai-codex-spec" },
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "targetObject", "targetModule", "goal", "projectScanHints", "implementationRequirements"],
+      "properties": {
+        "title": { "type": "string" },
+        "targetObject": { "type": "string" },
+        "targetModule": { "type": "string" },
+        "goal": { "type": "string" },
+        "projectScanHints": { "$ref": "#/$defs/stringList" },
+        "implementationRequirements": { "$ref": "#/$defs/stringList" }
+      }
+    },
+    "states": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/state" }
+    },
+    "transitions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/transition" }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$"
+    },
+    "stringList": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "purpose", "enterAction", "behavior", "exitAction", "requiredData", "codexNotes"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "purpose": { "type": "string" },
+        "enterAction": { "type": "string" },
+        "behavior": { "$ref": "#/$defs/stringList" },
+        "exitAction": { "type": "string" },
+        "requiredData": { "$ref": "#/$defs/stringList" },
+        "codexNotes": { "type": "string" }
+      }
+    },
+    "transition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "from", "to", "condition", "requiredData", "priority", "codexNotes"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "from": {
+          "type": "string",
+          "pattern": "^\\*$|^[a-zA-Z_][a-zA-Z0-9_]*$"
+        },
+        "to": { "$ref": "#/$defs/id" },
+        "condition": { "type": "string" },
+        "requiredData": { "$ref": "#/$defs/stringList" },
+        "priority": { "type": "integer" },
+        "codexNotes": { "type": "string" }
+      }
+    }
+  }
+}

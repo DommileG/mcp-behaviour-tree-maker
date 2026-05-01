@@ -1,6 +1,6 @@
 # Web Editor
 
-当前是无构建依赖的最小 JSON 编辑器。
+当前是无构建依赖的第一版 Codex prompt 规格生成器。
 
 直接打开：
 
@@ -8,12 +8,14 @@
 apps/web-editor/index.html
 ```
 
-第一版功能：
+功能：
 
-- 编辑基础状态机信息。
-- 快速添加 action、condition、state、transition。
-- JSON 实时预览。
-- 从 JSON 应用修改。
+- 编辑 Unity AI 任务目标。
+- 添加状态方格。
+- 添加自然语言转换条件。
+- 生成 Codex Markdown prompt。
+- 同步输出机器可读 JSON。
 - 下载 JSON 文件。
+- 下载 Prompt 文件。
 
-后续如果要做图形化拖拽，可以在这里升级为 `Vite + React + React Flow`，但 JSON Contract 不需要改变。
+第一版不接 MCP。后续如果要做图形化拖拽，可以升级为 `Vite + React + React Flow`。

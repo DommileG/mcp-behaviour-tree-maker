@@ -1,82 +1,83 @@
-# 项目定位：MCP State Machine Maker
+# 项目定位：Unity AI Prompt Graph
 
 ## 一句话
 
-用 Web 描述状态机，用 JSON 约束语义，用 MCP 编排 Codex 生成目标运行时代码。
+用 Web 画状态方格、写自然语言行为和触发条件，生成 Codex 可以执行的 Unity AI 规格书。
 
 ## 它是什么
 
-这是一个状态机代码生成工具链。
+这是一个 **可视化 Prompt 编排器 / 低代码 AI 任务图**。
 
 用户在 Web 页面里描述：
 
-- 有哪些状态。
+- 目标对象是什么。
+- 需要 Codex 先扫描哪些项目文件。
+- 有哪些 AI 状态。
 - 每个状态进入时做什么。
-- 每个状态更新时做什么。
+- 每个状态持续行为是什么。
 - 每个状态退出时做什么。
-- 状态之间如何切换。
-- 生成代码时必须遵守哪些约束。
+- 什么时候切换到下一个状态。
+- Codex 实现时必须注意什么。
 
-系统把这些信息保存成稳定 JSON，再交给 MCP/Codex 生成代码。
+系统输出两份内容：
 
-## 它暂时不是什么
+- 人类可读的 Markdown 规格书。
+- 机器可读的 JSON 状态图。
 
-第一版暂时不是：
+这两份内容一起交给 Codex，帮助它稳定理解需求并修改 Unity 项目。
 
-- Unity Editor 插件。
-- 行为树编辑器。
-- 通用游戏 AI 框架。
-- 自动发布平台。
-- 让模型自由改项目的自动程序员。
+## 第一版暂时不做
+
+- 不做 MCP。
+- 不做 Unity Editor 插件。
+- 不做自动写入 Unity 项目。
+- 不做复杂后端。
+- 不强制 Unity Runtime 架构。
 
 ## 第一版目标
 
 ```text
-Web 状态机描述 -> JSON Contract -> MCP/Codex -> Unity C# Generated Code
+拖/填状态方格 -> 写自然语言条件 -> 生成 Codex Prompt -> 交给 Codex 扫描并修改 Unity 项目
 ```
 
 第一版成功标准：
 
-- 能用 Web 页面描述一个怪物 AI 状态机。
-- 能导出符合 schema 的 JSON。
-- Codex 能根据 JSON 生成 Unity C# 状态机代码。
-- 生成代码只进入允许目录。
-- Unity Core 代码由人维护，Generated 代码可重复生成。
+- Web 页面能编辑状态方格。
+- Web 页面能编辑自然语言转换条件。
+- Web 页面能生成完整 Codex Markdown prompt。
+- Web 页面能同步输出 JSON 状态图。
+- 用户可以把 prompt 直接交给 Codex 使用。
 
 ## 技术边界
 
-### Web 端
+### WebUI
 
-负责编辑和导出 JSON。
+负责把模糊设计整理成结构化规格。
 
-不负责最终业务代码生成。
+### Codex Prompt
 
-### JSON Schema
+负责告诉 Codex 目标、状态、条件、扫描范围、实现限制。
 
-负责稳定表达状态机语义。
+### JSON Spec
 
-它是 Web、MCP、Codex、Unity 之间的共同协议。
+负责防止 Codex 漏状态、漏条件、漏优先级。
 
-### MCP 编排层
+### MCP
 
-负责校验 JSON、构建 Codex 任务、限制输出目录、收集生成结果。
+第二版再考虑。
 
-### Codex
-
-负责根据 JSON 生成目标代码。
-
-不能自由修改 Core 目录。
+MCP 的价值是让 AI 自动读取项目、搜索文件、运行编译、收集错误日志。它不是第一版需求表达层的核心。
 
 ### Unity
 
-第一阶段只作为目标运行时。
+第一版只作为 Codex 的目标项目。
 
-不做 Unity 内图形编辑器。
+Unity 运行时骨架可以保留，但不作为 WebUI 第一版启动条件。
 
 ## 推荐命名
 
-项目名：`mcp-state-machine-maker`
+项目名：`unity-ai-prompt-graph`
 
-当前仓库名仍可保留为：`mcp-behaviour-tree-maker`
+当前仓库名可以暂时保留为：`mcp-behaviour-tree-maker`
 
-原因：仓库名后续可以改，但当前阶段先把核心链路跑通更重要。
+仓库名后续可以改，当前优先把第一版工具跑通。

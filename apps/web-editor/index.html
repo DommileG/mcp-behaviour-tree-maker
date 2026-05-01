@@ -3,86 +3,84 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MCP State Machine Maker</title>
+  <title>Unity AI Prompt Graph</title>
   <link rel="stylesheet" href="src/styles.css" />
 </head>
 <body>
-  <main class="shell">
-    <section class="hero">
-      <p class="eyebrow">MCP State Machine Maker</p>
-      <h1>用 Web 描述状态机，用 Codex 生成编排代码</h1>
-      <p class="lead">这个最小编辑器只负责产出 JSON Contract。Unity 里的具体行为由挂载组件实现，状态机只引用 actionId 和 conditionId。</p>
-    </section>
+  <main class="app">
+    <header class="topbar">
+      <div>
+        <span class="product">Unity AI Prompt Graph</span>
+        <strong id="documentTitle">EnemyCreature AI</strong>
+      </div>
+      <nav class="actions">
+        <button id="showPrompt" class="mode active" type="button">Prompt</button>
+        <button id="showJson" class="mode" type="button">JSON</button>
+        <button id="copyOutput" type="button">复制</button>
+        <button id="downloadPrompt" type="button">下载 Prompt</button>
+        <button id="downloadJson" type="button">下载 JSON</button>
+      </nav>
+    </header>
 
-    <section class="grid">
-      <section class="panel controls">
-        <h2>基础信息</h2>
-        <label>Machine ID <input id="machineId" /></label>
-        <label>标题 <input id="title" /></label>
-        <label>起始状态 <input id="startState" /></label>
-        <label>描述 <textarea id="description" rows="4"></textarea></label>
-        <button id="saveBase">更新基础信息</button>
+    <section class="workspace">
+      <aside class="sidebar">
+        <section class="panel">
+          <h2>任务</h2>
+          <label>标题 <input id="taskTitle" /></label>
+          <label>目标对象 <input id="targetObject" /></label>
+          <label>目标模块 <input id="targetModule" /></label>
+          <label>整体目标 <textarea id="goal" rows="4"></textarea></label>
+          <label>项目扫描提示 <textarea id="scanHints" rows="4"></textarea></label>
+          <label>实现要求 <textarea id="requirements" rows="5"></textarea></label>
+          <button id="saveTask" type="button">更新任务</button>
+        </section>
 
-        <h2>添加 Action</h2>
-        <div class="inline">
-          <input id="actionId" placeholder="patrol_move" />
-          <input id="actionComponent" placeholder="PatrolMoveAction" />
-        </div>
-        <input id="actionName" placeholder="显示名" />
-        <textarea id="actionDescription" rows="2" placeholder="动作描述"></textarea>
-        <button id="addAction">添加/覆盖 Action</button>
-
-        <h2>添加 Condition</h2>
-        <div class="inline">
-          <input id="conditionId" placeholder="enemy_visible" />
-          <input id="conditionComponent" placeholder="EnemyVisibleCondition" />
-        </div>
-        <input id="conditionName" placeholder="显示名" />
-        <textarea id="conditionDescription" rows="2" placeholder="条件描述"></textarea>
-        <button id="addCondition">添加/覆盖 Condition</button>
-
-        <h2>添加 State</h2>
-        <input id="stateId" placeholder="patrol" />
-        <input id="stateName" placeholder="巡逻" />
-        <textarea id="stateDescription" rows="2" placeholder="状态描述"></textarea>
-        <input id="stateEnter" placeholder="onEnterActions，逗号分隔" />
-        <input id="stateUpdate" placeholder="onUpdateActions，逗号分隔" />
-        <input id="stateExit" placeholder="onExitActions，逗号分隔" />
-        <button id="addState">添加/覆盖 State</button>
-
-        <h2>添加 Transition</h2>
-        <input id="transitionId" placeholder="patrol_to_chase" />
-        <div class="inline">
-          <input id="transitionFrom" placeholder="from" />
-          <input id="transitionTo" placeholder="to" />
-        </div>
-        <textarea id="transitionDescription" rows="2" placeholder="转换描述"></textarea>
-        <div class="inline">
-          <select id="transitionMode">
-            <option value="all">all</option>
-            <option value="any">any</option>
-          </select>
-          <input id="transitionPriority" type="number" value="0" />
-        </div>
-        <input id="transitionConditions" placeholder="条件，例如 enemy_visible=true,low_health=false" />
-        <button id="addTransition">添加/覆盖 Transition</button>
-      </section>
-
-      <section class="panel preview">
-        <div class="toolbar">
-          <h2>JSON Contract</h2>
-          <div>
-            <button id="applyJson">从 JSON 应用</button>
-            <button id="downloadJson">下载 JSON</button>
+        <section class="panel">
+          <h2>状态方格</h2>
+          <div class="two">
+            <input id="stateId" placeholder="idle" />
+            <input id="stateName" placeholder="Idle" />
           </div>
+          <textarea id="statePurpose" rows="2" placeholder="状态目的"></textarea>
+          <textarea id="stateEnter" rows="2" placeholder="进入时做什么"></textarea>
+          <textarea id="stateBehavior" rows="4" placeholder="持续行为，每行一条"></textarea>
+          <textarea id="stateExit" rows="2" placeholder="离开时做什么"></textarea>
+          <input id="stateData" placeholder="required data，逗号分隔" />
+          <textarea id="stateNotes" rows="2" placeholder="给 Codex 的注意事项"></textarea>
+          <button id="addState" type="button">添加/覆盖状态</button>
+        </section>
+
+        <section class="panel">
+          <h2>转换条件</h2>
+          <div class="two">
+            <input id="transitionFrom" placeholder="from" />
+            <input id="transitionTo" placeholder="to" />
+          </div>
+          <textarea id="transitionCondition" rows="3" placeholder="自然语言条件"></textarea>
+          <div class="two">
+            <input id="transitionPriority" type="number" value="1" />
+            <input id="transitionData" placeholder="required data" />
+          </div>
+          <textarea id="transitionNotes" rows="2" placeholder="给 Codex 的注意事项"></textarea>
+          <button id="addTransition" type="button">添加转换</button>
+        </section>
+      </aside>
+
+      <section class="board">
+        <div class="boardHeader">
+          <h2>状态图</h2>
+          <button id="resetDemo" type="button">恢复示例</button>
         </div>
-        <textarea id="jsonEditor" spellcheck="false"></textarea>
+        <div id="stateBoard" class="stateBoard"></div>
       </section>
 
-      <section class="panel summary">
-        <h2>当前结构</h2>
-        <div id="summary"></div>
-      </section>
+      <aside class="outputPanel">
+        <div class="outputHeader">
+          <h2 id="outputTitle">Codex Prompt</h2>
+          <button id="applyJson" type="button">从 JSON 应用</button>
+        </div>
+        <textarea id="output" spellcheck="false"></textarea>
+      </aside>
     </section>
   </main>
 
