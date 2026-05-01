@@ -195,9 +195,9 @@ textarea {
 
 .state-node {
   width: 480px;
+  height: 300px;
   display: grid;
   grid-template-columns: 60% 40%;
-  min-height: 260px;
 }
 
 .state-node.selected,
@@ -208,7 +208,8 @@ textarea {
 
 .state-main {
   min-width: 0;
-  overflow: hidden;
+  min-height: 0;
+  overflow: auto;
   border-right: 1px solid var(--line);
   border-radius: 8px 0 0 8px;
 }
@@ -284,7 +285,6 @@ textarea {
 .transition-editor {
   display: grid;
   gap: 8px;
-  max-height: 360px;
   margin: 0 10px 10px;
   padding: 10px;
   border: 1px solid var(--line);
@@ -313,9 +313,11 @@ textarea {
 
 .transition-rail {
   min-width: 0;
+  min-height: 0;
   padding: 10px;
   border-radius: 0 8px 8px 0;
   background: #f8faf5;
+  overflow: auto;
 }
 
 .rail-header {

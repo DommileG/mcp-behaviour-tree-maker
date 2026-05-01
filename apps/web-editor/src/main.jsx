@@ -335,6 +335,7 @@ function chooseOutsideCorridorY(sourceBounds, targetBounds, sourcePoint, targetP
 function buildRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPosition, centerX, centerY, routeOptions = {}) {
   const sourceDir = getHandleVector(sourcePosition);
   const targetDir = getHandleVector(targetPosition);
+  const routeShape = routeOptions.routeShape || 'auto';
   const horizontalOppositePorts = (sourcePosition === Position.Right || sourcePosition === Position.Left) &&
     (targetPosition === Position.Right || targetPosition === Position.Left);
 
@@ -357,8 +358,13 @@ function buildRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPositi
     targetPoint.x <= sourcePoint.x + EDGE_OFFSET * 2;
   const leftToRightBackward = sourcePosition === Position.Left && targetPosition === Position.Right &&
     targetPoint.x >= sourcePoint.x - EDGE_OFFSET * 2;
+  const horizontalBoundsOverlap = sourceBounds && targetBounds &&
+    overlapRange(sourceBounds.left, sourceBounds.right, targetBounds.left, targetBounds.right) > EDGE_COLLISION_EPSILON;
+  const crampedHorizontalSpace = Math.abs(targetPoint.x - sourcePoint.x) < EDGE_OFFSET * 3;
+  const shouldUseCorridorY = horizontalOppositePorts && sourceBounds && targetBounds &&
+    (sourceToTargetPointsBackward || leftToRightBackward || horizontalBoundsOverlap || crampedHorizontalSpace);
 
-  if (horizontalOppositePorts && sourceBounds && targetBounds && (sourceToTargetPointsBackward || leftToRightBackward)) {
+  if (routeShape === 'corridorY' || (routeShape === 'auto' && shouldUseCorridorY)) {
     const corridorY = chooseOutsideCorridorY(sourceBounds, targetBounds, sourcePoint, targetPoint, lane);
     return [
       sourcePoint,
@@ -550,6 +556,107 @@ function hasParallelOverlap(candidateSegments, others) {
   }
 
   return false;
+}
+
+function countParallelOverlaps(candidateSegments, others) {
+  let count = 0;
+
+  for (const other of others) {
+    for (const a of candidateSegments) {
+      for (const b of other.segments) {
+        if (segmentsOverlapParallel(a, b)) {
+          count += 1;
+        }
+      }
+    }
+  }
+
+  return count;
+}
+
+function getSegmentIntersectionKey(a, b) {
+  if (!segmentIntersects(a, b)) {
+    return '';
+  }
+
+  const ix = isVertical(a) ? a.x1 : b.x1;
+  const iy = isVertical(a) ? b.y1 : a.y1;
+  return `${ix.toFixed(2)},${iy.toFixed(2)}`;
+}
+
+function countCrossingIntersections(candidateSegments, others, candidateEndpointKeySet) {
+  let count = 0;
+
+  for (const other of others) {
+    for (const a of candidateSegments) {
+      for (const b of other.segments) {
+        const intersection = getSegmentIntersectionKey(a, b);
+
+        if (intersection && !candidateEndpointKeySet.has(intersection) && !other.endpointKeySet.has(intersection)) {
+          count += 1;
+        }
+      }
+    }
+  }
+
+  return count;
+}
+
+function segmentIntersectsBoundsInterior(segment, bounds) {
+  if (!bounds) {
+    return false;
+  }
+
+  const left = bounds.left + 6;
+  const right = bounds.right - 6;
+  const top = bounds.top + 6;
+  const bottom = bounds.bottom - 6;
+
+  if (left >= right || top >= bottom) {
+    return false;
+  }
+
+  if (isHorizontal(segment)) {
+    return segment.y1 > top &&
+      segment.y1 < bottom &&
+      overlapRange(segment.x1, segment.x2, left, right) > EDGE_COLLISION_EPSILON;
+  }
+
+  if (isVertical(segment)) {
+    return segment.x1 > left &&
+      segment.x1 < right &&
+      overlapRange(segment.y1, segment.y2, top, bottom) > EDGE_COLLISION_EPSILON;
+  }
+
+  return false;
+}
+
+function countRouteBoundsHits(segments, boundsList) {
+  let hits = 0;
+
+  segments.forEach((segment, index) => {
+    if (index === 0 || index === segments.length - 1) {
+      return;
+    }
+
+    boundsList.forEach((bounds) => {
+      if (segmentIntersectsBoundsInterior(segment, bounds)) {
+        hits += 1;
+      }
+    });
+  });
+
+  return hits;
+}
+
+function getRouteLength(points) {
+  return points.reduce((total, point, index) => {
+    if (index === 0) {
+      return total;
+    }
+
+    return total + getPointDistance(points[index - 1], point);
+  }, 0);
 }
 
 function getLaneColor(baseHue, hueOffsetStep, index, count) {
@@ -941,6 +1048,52 @@ function AnyNode({ selected, data }) {
   );
 }
 
+function alignRoutePointsToActualEndpoints(points, sourcePoint, targetPoint, sourcePosition, targetPosition) {
+  if (!points?.length) {
+    return [sourcePoint, targetPoint];
+  }
+
+  const sourceDir = getHandleVector(sourcePosition);
+  const targetDir = getHandleVector(targetPosition);
+  const aligned = points.map((point) => ({ ...point }));
+  const lastIndex = aligned.length - 1;
+
+  aligned[0] = sourcePoint;
+  aligned[lastIndex] = targetPoint;
+
+  if (aligned.length > 2) {
+    const oldSourceGap = points[1];
+    const oldAfterSourceGap = points[2];
+    aligned[1] = {
+      x: sourcePoint.x + sourceDir.x * EDGE_OFFSET,
+      y: sourcePoint.y + sourceDir.y * EDGE_OFFSET,
+    };
+
+    if (Math.abs(oldSourceGap.x - oldAfterSourceGap.x) < EDGE_COLLISION_EPSILON) {
+      aligned[2] = { ...aligned[2], x: aligned[1].x };
+    } else {
+      aligned[2] = { ...aligned[2], y: aligned[1].y };
+    }
+  }
+
+  if (aligned.length > 3) {
+    const oldTargetGap = points[lastIndex - 1];
+    const oldBeforeTargetGap = points[lastIndex - 2];
+    aligned[lastIndex - 1] = {
+      x: targetPoint.x + targetDir.x * EDGE_OFFSET,
+      y: targetPoint.y + targetDir.y * EDGE_OFFSET,
+    };
+
+    if (Math.abs(oldTargetGap.x - oldBeforeTargetGap.x) < EDGE_COLLISION_EPSILON) {
+      aligned[lastIndex - 2] = { ...aligned[lastIndex - 2], x: aligned[lastIndex - 1].x };
+    } else {
+      aligned[lastIndex - 2] = { ...aligned[lastIndex - 2], y: aligned[lastIndex - 1].y };
+    }
+  }
+
+  return dedupePoints(aligned);
+}
+
 function AvoidanceEdge({
   id,
   sourceX,
@@ -972,7 +1125,15 @@ function AvoidanceEdge({
     pathOptions?.centerX,
     pathOptions?.centerY,
   );
-  const routePoints = data?.routePoints?.length ? data.routePoints : fallbackPoints;
+  const routePoints = data?.routePoints?.length
+    ? alignRoutePointsToActualEndpoints(
+      data.routePoints,
+      { x: sourceX, y: sourceY },
+      { x: targetX, y: targetY },
+      sourcePosition,
+      targetPosition,
+    )
+    : fallbackPoints;
   const labelPoint = getRouteLabelPoint(routePoints);
   const path = roundedOrthogonalPath(routePoints, EDGE_BORDER_RADIUS);
   const color = data?.color || style?.stroke || 'var(--accent)';
@@ -1156,33 +1317,61 @@ function specToEdges(spec, nodes = []) {
     let chosenPoints = [];
     let chosenCenterX = baseCenterX;
     let chosenCenterY = baseCenterY;
+    let chosenRouteShape = 'center';
+    let bestScore = Infinity;
+    const routeShapes = candidate.sourceBounds && candidate.targetBounds ? ['center', 'corridorY'] : ['center'];
 
     for (const lane of laneCandidates) {
       const centerX = candidate.dominantAxis === 'horizontal' ? baseCenterX : baseCenterX + lane * EDGE_LANE_DISTANCE;
       const centerY = candidate.dominantAxis === 'horizontal' ? baseCenterY + lane * EDGE_LANE_DISTANCE : baseCenterY;
-      const points = buildRoutePoints(
-        candidate.sourcePoint,
-        candidate.targetPoint,
-        candidate.sourcePosition,
-        candidate.targetPosition,
-        centerX,
-        centerY,
-        {
-          sourceBounds: candidate.sourceBounds,
-          targetBounds: candidate.targetBounds,
-          lane,
-        },
-      );
-      const dedupedPoints = dedupePoints(points);
-      const segments = toSegments(dedupedPoints);
 
-      if (!hasParallelOverlap(segments, resolved)) {
-        bestLane = lane;
-        chosenPoints = dedupedPoints;
-        chosenSegments = segments;
-        chosenCenterX = centerX;
-        chosenCenterY = centerY;
-        break;
+      for (const routeShape of routeShapes) {
+        const points = buildRoutePoints(
+          candidate.sourcePoint,
+          candidate.targetPoint,
+          candidate.sourcePosition,
+          candidate.targetPosition,
+          centerX,
+          centerY,
+          {
+            sourceBounds: candidate.sourceBounds,
+            targetBounds: candidate.targetBounds,
+            lane,
+            routeShape,
+          },
+        );
+        const dedupedPoints = dedupePoints(points);
+        const segments = toSegments(dedupedPoints);
+
+        if (!segments.length) {
+          continue;
+        }
+
+        const endpointKeySet = new Set([
+          `${dedupedPoints[0].x.toFixed(2)},${dedupedPoints[0].y.toFixed(2)}`,
+          `${dedupedPoints[dedupedPoints.length - 1].x.toFixed(2)},${dedupedPoints[dedupedPoints.length - 1].y.toFixed(2)}`,
+        ]);
+        const boundsHits = countRouteBoundsHits(segments, [candidate.sourceBounds, candidate.targetBounds]);
+        const parallelOverlaps = countParallelOverlaps(segments, resolved);
+        const crossingIntersections = countCrossingIntersections(segments, resolved, endpointKeySet);
+        const score =
+          boundsHits * 100000 +
+          parallelOverlaps * 10000 +
+          crossingIntersections * 800 +
+          Math.abs(lane) * 20 +
+          (routeShape === 'corridorY' ? 8 : 0) +
+          Math.max(0, dedupedPoints.length - 4) * 3 +
+          getRouteLength(dedupedPoints) * 0.01;
+
+        if (score < bestScore) {
+          bestScore = score;
+          bestLane = lane;
+          chosenPoints = dedupedPoints;
+          chosenSegments = segments;
+          chosenCenterX = centerX;
+          chosenCenterY = centerY;
+          chosenRouteShape = routeShape;
+        }
       }
     }
 
@@ -1198,12 +1387,14 @@ function specToEdges(spec, nodes = []) {
           sourceBounds: candidate.sourceBounds,
           targetBounds: candidate.targetBounds,
           lane: 0,
+          routeShape: 'auto',
         },
       ));
       chosenPoints = fallbackPoints;
       chosenSegments = toSegments(fallbackPoints);
       chosenCenterX = baseCenterX;
       chosenCenterY = baseCenterY;
+      chosenRouteShape = 'auto';
     }
 
     const endpointKeySet = new Set([
@@ -1214,6 +1405,7 @@ function specToEdges(spec, nodes = []) {
     resolved.push({
       ...candidate,
       lane: bestLane,
+      routeShape: chosenRouteShape,
       centerX: chosenCenterX,
       centerY: chosenCenterY,
       segments: chosenSegments,
@@ -1275,6 +1467,7 @@ function chosenRoutePointsForEdge(edge) {
         sourceBounds: edge.sourceBounds,
         targetBounds: edge.targetBounds,
         lane: edge.lane,
+        routeShape: edge.routeShape,
       },
     ))
     : [];
