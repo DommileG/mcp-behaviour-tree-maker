@@ -359,6 +359,14 @@ function buildRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPositi
     }
   }
 
+  if (routeShape === 'strict') {
+    const strictPoints = buildStrictRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPosition, routeOptions);
+
+    if (strictPoints.length) {
+      return strictPoints;
+    }
+  }
+
   const finalCenterX = Number.isFinite(centerX) ? centerX : (sourceGapped.x + targetGapped.x) / 2;
   const finalCenterY = Number.isFinite(centerY) ? centerY : (sourceGapped.y + targetGapped.y) / 2;
   const sourceBounds = routeOptions.sourceBounds;
@@ -602,6 +610,69 @@ function buildGridRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPo
   }
 
   return compressOrthogonalPoints([sourcePoint, ...path, targetPoint]);
+}
+
+function chooseStrictCorridorY(sourceLanePoint, targetLanePoint, blockers, lane = 0) {
+  const laneOffset = Math.abs(lane) * EDGE_LANE_DISTANCE;
+  const midpointY = (sourceLanePoint.y + targetLanePoint.y) / 2;
+  const candidates = [
+    midpointY + lane * EDGE_LANE_DISTANCE,
+  ];
+
+  blockers.forEach((bounds) => {
+    candidates.push(
+      bounds.top - EDGE_CARD_ROUTE_MARGIN - laneOffset,
+      bounds.bottom + EDGE_CARD_ROUTE_MARGIN + laneOffset,
+    );
+  });
+
+  if (blockers.length) {
+    candidates.push(
+      Math.min(...blockers.map((bounds) => bounds.top)) - EDGE_CARD_ROUTE_MARGIN * 2 - laneOffset,
+      Math.max(...blockers.map((bounds) => bounds.bottom)) + EDGE_CARD_ROUTE_MARGIN * 2 + laneOffset,
+    );
+  }
+
+  return candidates
+    .filter((value) => Number.isFinite(value))
+    .map((y) => {
+      const segments = toSegments(dedupePoints([
+        sourceLanePoint,
+        { x: sourceLanePoint.x, y },
+        { x: targetLanePoint.x, y },
+        targetLanePoint,
+      ]));
+      return {
+        y,
+        score: countRouteBoundsHits(segments, blockers) * 100000 + Math.abs(y - midpointY),
+      };
+    })
+    .sort((a, b) => a.score - b.score)[0]?.y ?? midpointY;
+}
+
+function buildStrictRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPosition, routeOptions = {}) {
+  const sourceDir = getHandleVector(sourcePosition);
+  const targetDir = getHandleVector(targetPosition);
+  const sourceLaneOffset = routeOptions.sourceLaneOffset || EDGE_LANE_DISTANCE;
+  const targetLaneOffset = routeOptions.targetLaneOffset || EDGE_LANE_DISTANCE;
+  const sourceLanePoint = {
+    x: sourcePoint.x + sourceDir.x * (EDGE_OFFSET + sourceLaneOffset),
+    y: sourcePoint.y,
+  };
+  const targetLanePoint = {
+    x: targetPoint.x + targetDir.x * (EDGE_OFFSET + targetLaneOffset),
+    y: targetPoint.y,
+  };
+  const corridorY = chooseStrictCorridorY(sourceLanePoint, targetLanePoint, routeOptions.blockerBounds || [], routeOptions.lane || 0);
+
+  return compressOrthogonalPoints([
+    sourcePoint,
+    sourceLanePoint,
+    { x: sourceLanePoint.x, y: corridorY },
+    { x: targetLanePoint.x, y: corridorY },
+    targetLanePoint,
+    targetPoint,
+  ]);
 }
 
 function getPointDistance(a, b) {
@@ -1024,6 +1095,14 @@ function groupOutgoingTransitions(spec) {
   }, {});
 }
 
+function groupIncomingTransitions(spec) {
+  return spec.transitions.reduce((groups, transition) => {
+    groups[transition.to] ||= [];
+    groups[transition.to].push(transition);
+    return groups;
+  }, {});
+}
+
 function buildHandleStyle(index, total) {
   const count = Math.max(1, total);
   return {
@@ -1332,9 +1411,13 @@ function alignRoutePointsToActualEndpoints(points, sourcePoint, targetPoint, sou
   if (aligned.length > 2) {
     const oldSourceGap = points[1];
     const oldAfterSourceGap = points[2];
+    const oldSourceDistance = Math.max(
+      EDGE_OFFSET,
+      Math.abs((oldSourceGap.x - points[0].x) * sourceDir.x + (oldSourceGap.y - points[0].y) * sourceDir.y),
+    );
     aligned[1] = {
-      x: sourcePoint.x + sourceDir.x * EDGE_OFFSET,
-      y: sourcePoint.y + sourceDir.y * EDGE_OFFSET,
+      x: sourcePoint.x + sourceDir.x * oldSourceDistance,
+      y: sourcePoint.y + sourceDir.y * oldSourceDistance,
     };
 
     if (Math.abs(oldSourceGap.x - oldAfterSourceGap.x) < EDGE_COLLISION_EPSILON) {
@@ -1347,9 +1430,13 @@ function alignRoutePointsToActualEndpoints(points, sourcePoint, targetPoint, sou
   if (aligned.length > 3) {
     const oldTargetGap = points[lastIndex - 1];
     const oldBeforeTargetGap = points[lastIndex - 2];
+    const oldTargetDistance = Math.max(
+      EDGE_OFFSET,
+      Math.abs((oldTargetGap.x - points[lastIndex].x) * targetDir.x + (oldTargetGap.y - points[lastIndex].y) * targetDir.y),
+    );
     aligned[lastIndex - 1] = {
-      x: targetPoint.x + targetDir.x * EDGE_OFFSET,
-      y: targetPoint.y + targetDir.y * EDGE_OFFSET,
+      x: targetPoint.x + targetDir.x * oldTargetDistance,
+      y: targetPoint.y + targetDir.y * oldTargetDistance,
     };
 
     if (Math.abs(oldTargetGap.x - oldBeforeTargetGap.x) < EDGE_COLLISION_EPSILON) {
@@ -1490,7 +1577,7 @@ function specToNodes(spec, handlers = {}) {
   return nodes;
 }
 
-function specToEdges(spec, nodes = []) {
+function specToEdges(spec, nodes = [], options = {}) {
   const { outgoing, incoming } = getTransitionCounts(spec);
   const nodeFallbacks = specToNodes(spec);
   const nodeMap = new Map();
@@ -1502,14 +1589,41 @@ function specToEdges(spec, nodes = []) {
   const blockerBounds = [...nodeMap.values()]
     .map((node) => expandBounds(getNodeBounds(node), EDGE_CARD_AVOIDANCE_MARGIN))
     .filter(Boolean);
-  const targetCursor = {};
+  const activeNodeSet = new Set(options.activeNodeIds || []);
+  const visibleTransitions = activeNodeSet.size
+    ? spec.transitions.filter((transition) => {
+      const source = transition.from === '*' ? anyNodeId : transition.from;
+      return activeNodeSet.has(source) || activeNodeSet.has(transition.to);
+    })
+    : spec.transitions;
+  const outgoingGroups = groupOutgoingTransitions(spec);
+  const incomingGroups = groupIncomingTransitions(spec);
+  const sourceOrderByTransition = new Map();
+  const targetOrderByTransition = new Map();
 
-  const candidates = spec.transitions.map((transition) => {
+  Object.entries(outgoingGroups).forEach(([, transitions]) => {
+    transitions.forEach((transition, index) => {
+      sourceOrderByTransition.set(transition.id, {
+        index,
+        count: transitions.length,
+      });
+    });
+  });
+
+  Object.entries(incomingGroups).forEach(([, transitions]) => {
+    transitions.forEach((transition, index) => {
+      targetOrderByTransition.set(transition.id, {
+        index,
+        count: transitions.length,
+      });
+    });
+  });
+
+  const candidates = visibleTransitions.map((transition) => {
     const source = transition.from === '*' ? anyNodeId : transition.from;
     const target = transition.to;
-    const targetCount = targetCursor[target] || 0;
-
-    targetCursor[target] = targetCount + 1;
+    const targetOrder = targetOrderByTransition.get(transition.id) || { index: 0, count: 1 };
+    const sourceOrder = sourceOrderByTransition.get(transition.id) || { index: 0, count: 1 };
 
     const sourceNode = nodeMap.get(source);
     const targetNode = nodeMap.get(target);
@@ -1517,7 +1631,7 @@ function specToEdges(spec, nodes = []) {
     const targetBounds = getNodeBounds(targetNode);
 
     const sourcePoint = getTransitionHandlePoint(sourceNode, transition.id);
-    const targetPoint = getHandlePoint(targetNode, false, targetCount, targetNode?.data?.ports?.incoming || incoming[target] || 1);
+    const targetPoint = getHandlePoint(targetNode, false, targetOrder.index, targetNode?.data?.ports?.incoming || incoming[target] || 1);
 
     if (!sourcePoint || !targetPoint) {
       return null;
@@ -1532,7 +1646,7 @@ function specToEdges(spec, nodes = []) {
       source,
       target,
       sourceHandle: `out-${transition.id}`,
-      targetHandle: `in-${targetCount}`,
+      targetHandle: `in-${targetOrder.index}`,
       label: '',
       data: { transition },
       animated: transition.from === '*',
@@ -1554,6 +1668,8 @@ function specToEdges(spec, nodes = []) {
       sourceBounds,
       targetBounds,
       blockerBounds,
+      sourceLaneOffset: (sourceOrder.index + 1) * EDGE_LANE_DISTANCE,
+      targetLaneOffset: (targetOrder.index + 1) * EDGE_LANE_DISTANCE,
       sourcePosition,
       targetPosition,
       dominantAxis,
@@ -1591,7 +1707,7 @@ function specToEdges(spec, nodes = []) {
     let chosenCenterY = baseCenterY;
     let chosenRouteShape = 'center';
     let bestScore = Infinity;
-    const routeShapes = candidate.blockerBounds?.length ? ['grid', 'corridorY', 'center'] : ['center'];
+    const routeShapes = ['strict', 'corridorY', 'center'];
 
     for (const lane of laneCandidates) {
       const centerX = baseCenterX + lane * EDGE_LANE_DISTANCE;
@@ -1609,6 +1725,8 @@ function specToEdges(spec, nodes = []) {
             sourceBounds: candidate.sourceBounds,
             targetBounds: candidate.targetBounds,
             blockerBounds: candidate.blockerBounds,
+            sourceLaneOffset: candidate.sourceLaneOffset,
+            targetLaneOffset: candidate.targetLaneOffset,
             lane,
             routeShape,
           },
@@ -1634,6 +1752,7 @@ function specToEdges(spec, nodes = []) {
           boundsHits * 2000000 +
           crossingIntersections * 800 +
           Math.abs(lane) * 20 +
+          (routeShape !== 'strict' ? 50000 : 0) +
           (routeShape === 'corridorY' ? 8 : 0) +
           Math.max(0, dedupedPoints.length - 4) * 3 +
           getRouteLength(dedupedPoints) * 0.01;
@@ -1662,6 +1781,8 @@ function specToEdges(spec, nodes = []) {
           sourceBounds: candidate.sourceBounds,
           targetBounds: candidate.targetBounds,
           blockerBounds: candidate.blockerBounds,
+          sourceLaneOffset: candidate.sourceLaneOffset,
+          targetLaneOffset: candidate.targetLaneOffset,
           lane: 0,
           routeShape: 'auto',
         },
@@ -1682,6 +1803,8 @@ function specToEdges(spec, nodes = []) {
       ...candidate,
       lane: bestLane,
       routeShape: chosenRouteShape,
+      sourceLaneOffset: candidate.sourceLaneOffset,
+      targetLaneOffset: candidate.targetLaneOffset,
       centerX: chosenCenterX,
       centerY: chosenCenterY,
       segments: chosenSegments,
@@ -1743,6 +1866,8 @@ function chosenRoutePointsForEdge(edge) {
         sourceBounds: edge.sourceBounds,
         targetBounds: edge.targetBounds,
         blockerBounds: edge.blockerBounds,
+        sourceLaneOffset: edge.sourceLaneOffset,
+        targetLaneOffset: edge.targetLaneOffset,
         lane: edge.lane,
         routeShape: edge.routeShape,
       },
@@ -1774,6 +1899,7 @@ function App() {
   const [jsonDraft, setJsonDraft] = useState(() => JSON.stringify(loadSpec(), null, 2));
   const [flowInstance, setFlowInstance] = useState(null);
   const [contextMenu, setContextMenu] = useState(null);
+  const [draggingNodeIds, setDraggingNodeIds] = useState([]);
   const [taskPanelOpen, setTaskPanelOpen] = useState(false);
   const [outputPanelOpen, setOutputPanelOpen] = useState(true);
 
@@ -1788,8 +1914,8 @@ function App() {
   }, []);
 
   useEffect(() => {
-    setEdges(specToEdges(spec, nodes));
-  }, [nodes, spec]);
+    setEdges(specToEdges(spec, nodes, { activeNodeIds: draggingNodeIds }));
+  }, [draggingNodeIds, nodes, spec]);
 
   useEffect(() => {
     const closeMenu = () => setContextMenu(null);
@@ -1847,6 +1973,17 @@ function App() {
   }, [commitSpec, spec]);
 
   const onNodesChange = useCallback((changes) => {
+    const draggingIds = changes
+      .filter((change) => change.type === 'position' && change.dragging)
+      .map((change) => change.id);
+    const releasedPosition = changes.some((change) => change.type === 'position' && change.position && change.dragging === false);
+
+    if (draggingIds.length) {
+      setDraggingNodeIds(draggingIds);
+    } else if (releasedPosition) {
+      setDraggingNodeIds([]);
+    }
+
     setNodes((current) => {
       const nextNodes = applyNodeChanges(changes, current);
       const positionChanges = changes.filter((change) => change.type === 'position' && change.position && !change.dragging);
