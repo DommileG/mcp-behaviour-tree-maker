@@ -2389,6 +2389,8 @@ function App() {
             onEdgeClick={(_, edge) => {
               setSelectedTransitionId(edge.id);
             }}
+            minZoom={0.03}
+            maxZoom={2.5}
             fitView
           >
             <Background color="#b8c2b6" gap={22} />
