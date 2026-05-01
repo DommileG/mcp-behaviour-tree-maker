@@ -25,6 +25,7 @@ const EDGE_MAX_LANES = 40;
 const EDGE_NODE_CLEARANCE = 52;
 const EDGE_CARD_AVOIDANCE_MARGIN = 8;
 const EDGE_CARD_ROUTE_MARGIN = 10;
+const EDGE_DIRECT_ROUTE_LIMIT = EDGE_NODE_CLEARANCE * 2;
 const STATE_NODE_WIDTH = 480;
 const ANY_NODE_WIDTH = 260;
 const NODE_PORT_HEIGHT = 300;
@@ -612,6 +613,66 @@ function buildGridRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPo
   return compressOrthogonalPoints([sourcePoint, ...path, targetPoint]);
 }
 
+function canUseDirectTwoBendRoute(sourcePoint, targetPoint, sourcePosition, targetPosition) {
+  const dx = Math.abs(targetPoint.x - sourcePoint.x);
+  const dy = Math.abs(targetPoint.y - sourcePoint.y);
+
+  if (dx > EDGE_DIRECT_ROUTE_LIMIT || dy > EDGE_DIRECT_ROUTE_LIMIT) {
+    return false;
+  }
+
+  if (sourcePosition === Position.Right && targetPosition === Position.Left) {
+    return targetPoint.x - sourcePoint.x >= EDGE_OFFSET * 2;
+  }
+
+  if (sourcePosition === Position.Left && targetPosition === Position.Right) {
+    return sourcePoint.x - targetPoint.x >= EDGE_OFFSET * 2;
+  }
+
+  if (sourcePosition === Position.Bottom && targetPosition === Position.Top) {
+    return targetPoint.y - sourcePoint.y >= EDGE_OFFSET * 2;
+  }
+
+  if (sourcePosition === Position.Top && targetPosition === Position.Bottom) {
+    return sourcePoint.y - targetPoint.y >= EDGE_OFFSET * 2;
+  }
+
+  return false;
+}
+
+function buildDirectTwoBendRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPosition, routeOptions = {}) {
+  if (!canUseDirectTwoBendRoute(sourcePoint, targetPoint, sourcePosition, targetPosition)) {
+    return [];
+  }
+
+  const horizontalPorts = (sourcePosition === Position.Right || sourcePosition === Position.Left) &&
+    (targetPosition === Position.Right || targetPosition === Position.Left);
+  const middle = horizontalPorts
+    ? { x: (sourcePoint.x + targetPoint.x) / 2, y: null }
+    : { x: null, y: (sourcePoint.y + targetPoint.y) / 2 };
+  const points = horizontalPorts
+    ? [
+      sourcePoint,
+      { x: middle.x, y: sourcePoint.y },
+      { x: middle.x, y: targetPoint.y },
+      targetPoint,
+    ]
+    : [
+      sourcePoint,
+      { x: sourcePoint.x, y: middle.y },
+      { x: targetPoint.x, y: middle.y },
+      targetPoint,
+    ];
+  const compressed = compressOrthogonalPoints(points);
+  const blockers = routeOptions.blockerBounds || [];
+
+  if (countRouteBoundsHits(toSegments(compressed), blockers) > 0) {
+    return [];
+  }
+
+  return compressed;
+}
+
 function chooseStrictCorridorY(sourceLanePoint, targetLanePoint, blockers, lane = 0) {
   const laneOffset = Math.abs(lane) * EDGE_LANE_DISTANCE;
   const midpointY = (sourceLanePoint.y + targetLanePoint.y) / 2;
@@ -651,6 +712,12 @@ function chooseStrictCorridorY(sourceLanePoint, targetLanePoint, blockers, lane 
 }
 
 function buildStrictRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPosition, routeOptions = {}) {
+  const directPoints = buildDirectTwoBendRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPosition, routeOptions);
+
+  if (directPoints.length) {
+    return directPoints;
+  }
+
   const sourceDir = getHandleVector(sourcePosition);
   const targetDir = getHandleVector(targetPosition);
   const sourceLaneOffset = routeOptions.sourceLaneOffset || EDGE_LANE_DISTANCE;
