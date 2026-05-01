@@ -22,6 +22,7 @@ const EDGE_BORDER_RADIUS = 48;
 const EDGE_OFFSET = 36;
 const EDGE_LANE_DISTANCE = 14;
 const EDGE_MAX_LANES = 12;
+const EDGE_NODE_CLEARANCE = 52;
 const STATE_NODE_WIDTH = 270;
 const ANY_NODE_WIDTH = 190;
 const NODE_PORT_HEIGHT = 220;
@@ -200,6 +201,22 @@ function getNodeWidthByType(nodeType) {
   return nodeType === 'any' ? ANY_NODE_WIDTH : STATE_NODE_WIDTH;
 }
 
+function getNodeBounds(node) {
+  if (!node) {
+    return null;
+  }
+
+  const width = getNodeWidthByType(node.type);
+  return {
+    left: node.position.x,
+    right: node.position.x + width,
+    top: node.position.y,
+    bottom: node.position.y + NODE_PORT_HEIGHT,
+    width,
+    height: NODE_PORT_HEIGHT,
+  };
+}
+
 function estimateHandleY(handleIndex, totalHandles) {
   const count = Math.max(1, totalHandles);
   const step = 1 / (count + 1);
@@ -293,10 +310,28 @@ function segmentsOverlapParallel(a, b) {
   return false;
 }
 
-function buildRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPosition, centerX, centerY) {
+function chooseOutsideCorridorY(sourceBounds, targetBounds, sourcePoint, targetPoint, lane = 0) {
+  const top = Math.min(sourceBounds.top, targetBounds.top) - EDGE_NODE_CLEARANCE;
+  const bottom = Math.max(sourceBounds.bottom, targetBounds.bottom) + EDGE_NODE_CLEARANCE;
+  const midpointY = (sourcePoint.y + targetPoint.y) / 2;
+  const centerY = (top + bottom) / 2;
+  const preferredSide = midpointY < centerY ? 'top' : 'bottom';
+  const laneDistance = Math.abs(lane) * EDGE_LANE_DISTANCE;
+
+  if (lane > 0) {
+    return bottom + laneDistance;
+  }
+
+  if (lane < 0) {
+    return top - laneDistance;
+  }
+
+  return preferredSide === 'top' ? top : bottom;
+}
+
+function buildRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPosition, centerX, centerY, routeOptions = {}) {
   const sourceDir = getHandleVector(sourcePosition);
   const targetDir = getHandleVector(targetPosition);
-  const sameXEndpoint = Math.abs(sourcePoint.x - targetPoint.x) < EDGE_LANE_DISTANCE;
   const horizontalOppositePorts = (sourcePosition === Position.Right || sourcePosition === Position.Left) &&
     (targetPosition === Position.Right || targetPosition === Position.Left);
 
@@ -312,12 +347,22 @@ function buildRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPositi
 
   const finalCenterX = Number.isFinite(centerX) ? centerX : (sourceGapped.x + targetGapped.x) / 2;
   const finalCenterY = Number.isFinite(centerY) ? centerY : (sourceGapped.y + targetGapped.y) / 2;
+  const sourceBounds = routeOptions.sourceBounds;
+  const targetBounds = routeOptions.targetBounds;
+  const lane = routeOptions.lane || 0;
+  const sourceToTargetPointsBackward = sourcePosition === Position.Right && targetPosition === Position.Left &&
+    targetPoint.x <= sourcePoint.x + EDGE_OFFSET * 2;
+  const leftToRightBackward = sourcePosition === Position.Left && targetPosition === Position.Right &&
+    targetPoint.x >= sourcePoint.x - EDGE_OFFSET * 2;
 
-  if (sameXEndpoint && horizontalOppositePorts) {
+  if (horizontalOppositePorts && sourceBounds && targetBounds && (sourceToTargetPointsBackward || leftToRightBackward)) {
+    const corridorY = chooseOutsideCorridorY(sourceBounds, targetBounds, sourcePoint, targetPoint, lane);
     return [
       sourcePoint,
-      { x: finalCenterX, y: sourcePoint.y },
-      { x: finalCenterX, y: targetPoint.y },
+      sourceGapped,
+      { x: sourceGapped.x, y: corridorY },
+      { x: targetGapped.x, y: corridorY },
+      targetGapped,
       targetPoint,
     ];
   }
@@ -912,6 +957,8 @@ function specToEdges(spec, nodes = []) {
 
     const sourceNode = nodeMap.get(source);
     const targetNode = nodeMap.get(target);
+    const sourceBounds = getNodeBounds(sourceNode);
+    const targetBounds = getNodeBounds(targetNode);
 
     const sourcePoint = getHandlePoint(sourceNode, true, sourceCount, sourceNode?.data?.ports?.outgoing || outgoing[source] || 1);
     const targetPoint = getHandlePoint(targetNode, false, targetCount, targetNode?.data?.ports?.incoming || incoming[target] || 1);
@@ -948,6 +995,8 @@ function specToEdges(spec, nodes = []) {
       },
       sourcePoint,
       targetPoint,
+      sourceBounds,
+      targetBounds,
       sourcePosition,
       targetPosition,
       dominantAxis,
@@ -994,6 +1043,11 @@ function specToEdges(spec, nodes = []) {
         candidate.targetPosition,
         centerX,
         centerY,
+        {
+          sourceBounds: candidate.sourceBounds,
+          targetBounds: candidate.targetBounds,
+          lane,
+        },
       );
       const dedupedPoints = dedupePoints(points);
       const segments = toSegments(dedupedPoints);
@@ -1009,7 +1063,19 @@ function specToEdges(spec, nodes = []) {
     }
 
     if (!chosenSegments.length) {
-      const fallbackPoints = dedupePoints(buildRoutePoints(candidate.sourcePoint, candidate.targetPoint, candidate.sourcePosition, candidate.targetPosition, baseCenterX, baseCenterY));
+      const fallbackPoints = dedupePoints(buildRoutePoints(
+        candidate.sourcePoint,
+        candidate.targetPoint,
+        candidate.sourcePosition,
+        candidate.targetPosition,
+        baseCenterX,
+        baseCenterY,
+        {
+          sourceBounds: candidate.sourceBounds,
+          targetBounds: candidate.targetBounds,
+          lane: 0,
+        },
+      ));
       chosenPoints = fallbackPoints;
       chosenSegments = toSegments(fallbackPoints);
       chosenCenterX = baseCenterX;
@@ -1081,6 +1147,11 @@ function chosenRoutePointsForEdge(edge) {
       edge.targetPosition,
       edge.centerX,
       edge.centerY,
+      {
+        sourceBounds: edge.sourceBounds,
+        targetBounds: edge.targetBounds,
+        lane: edge.lane,
+      },
     ))
     : [];
 }
