@@ -649,6 +649,56 @@ function countRouteBoundsHits(segments, boundsList) {
   return hits;
 }
 
+function expandBounds(bounds, margin) {
+  if (!bounds) {
+    return null;
+  }
+
+  return {
+    ...bounds,
+    left: bounds.left - margin,
+    right: bounds.right + margin,
+    top: bounds.top - margin,
+    bottom: bounds.bottom + margin,
+  };
+}
+
+function countEndpointBacktracks(points, sourcePosition, targetPosition) {
+  if (points.length < 4) {
+    return 0;
+  }
+
+  const sourceDir = getHandleVector(sourcePosition);
+  const targetDir = getHandleVector(targetPosition);
+  const sourceGap = points[1];
+  const afterSourceGap = points[2];
+  const targetGap = points[points.length - 2];
+  const beforeTargetGap = points[points.length - 3];
+  const sourceMove = {
+    x: afterSourceGap.x - sourceGap.x,
+    y: afterSourceGap.y - sourceGap.y,
+  };
+  const targetMove = {
+    x: targetGap.x - beforeTargetGap.x,
+    y: targetGap.y - beforeTargetGap.y,
+  };
+  const targetFinalDir = {
+    x: -targetDir.x,
+    y: -targetDir.y,
+  };
+  let backtracks = 0;
+
+  if (sourceMove.x * sourceDir.x + sourceMove.y * sourceDir.y < -EDGE_COLLISION_EPSILON) {
+    backtracks += 1;
+  }
+
+  if (targetMove.x * targetFinalDir.x + targetMove.y * targetFinalDir.y < -EDGE_COLLISION_EPSILON) {
+    backtracks += 1;
+  }
+
+  return backtracks;
+}
+
 function getRouteLength(points) {
   return points.reduce((total, point, index) => {
     if (index === 0) {
@@ -1231,6 +1281,9 @@ function specToEdges(spec, nodes = []) {
     nodeMap.set(node.id, node);
   });
 
+  const blockerBounds = [...nodeMap.values()]
+    .map((node) => expandBounds(getNodeBounds(node), 18))
+    .filter(Boolean);
   const targetCursor = {};
 
   const candidates = spec.transitions.map((transition) => {
@@ -1282,6 +1335,7 @@ function specToEdges(spec, nodes = []) {
       targetPoint,
       sourceBounds,
       targetBounds,
+      blockerBounds,
       sourcePosition,
       targetPosition,
       dominantAxis,
@@ -1351,11 +1405,13 @@ function specToEdges(spec, nodes = []) {
           `${dedupedPoints[0].x.toFixed(2)},${dedupedPoints[0].y.toFixed(2)}`,
           `${dedupedPoints[dedupedPoints.length - 1].x.toFixed(2)},${dedupedPoints[dedupedPoints.length - 1].y.toFixed(2)}`,
         ]);
-        const boundsHits = countRouteBoundsHits(segments, [candidate.sourceBounds, candidate.targetBounds]);
+        const endpointBacktracks = countEndpointBacktracks(dedupedPoints, candidate.sourcePosition, candidate.targetPosition);
+        const boundsHits = countRouteBoundsHits(segments, candidate.blockerBounds);
         const parallelOverlaps = countParallelOverlaps(segments, resolved);
         const crossingIntersections = countCrossingIntersections(segments, resolved, endpointKeySet);
         const score =
-          boundsHits * 100000 +
+          endpointBacktracks * 10000000 +
+          boundsHits * 2000000 +
           parallelOverlaps * 1000000 +
           crossingIntersections * 800 +
           Math.abs(lane) * 20 +
