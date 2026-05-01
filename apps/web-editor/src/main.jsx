@@ -12,7 +12,7 @@ import {
   applyEdgeChanges,
   applyNodeChanges,
 } from '@xyflow/react';
-import { Copy, Download, FileJson, LayoutGrid, Plus, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Copy, Download, FileJson, LayoutGrid, Plus, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
 import '@xyflow/react/dist/style.css';
 import './styles.css';
 
@@ -23,9 +23,11 @@ const EDGE_OFFSET = 36;
 const EDGE_LANE_DISTANCE = 14;
 const EDGE_MAX_LANES = 12;
 const EDGE_NODE_CLEARANCE = 52;
-const STATE_NODE_WIDTH = 270;
-const ANY_NODE_WIDTH = 190;
-const NODE_PORT_HEIGHT = 220;
+const STATE_NODE_WIDTH = 480;
+const ANY_NODE_WIDTH = 260;
+const NODE_PORT_HEIGHT = 300;
+const TRANSITION_HANDLE_START_Y = 68;
+const TRANSITION_HANDLE_STEP_Y = 64;
 const EDGE_COLLISION_EPSILON = 0.1;
 const CROSSING_COLOR_HUE = 177;
 const CROSSING_COLOR_SATURATION = 56;
@@ -175,9 +177,9 @@ const defaultSpec = {
       [anyNodeId]: { x: -220, y: 370 },
       idle: { x: 40, y: 52 },
       patrol: { x: 40, y: 360 },
-      chase: { x: 410, y: 200 },
-      attack: { x: 780, y: 200 },
-      dead: { x: 780, y: 520 },
+      chase: { x: 600, y: 200 },
+      attack: { x: 1160, y: 200 },
+      dead: { x: 1160, y: 520 },
     },
   },
 };
@@ -638,10 +640,33 @@ function getTransitionCounts(spec) {
   return { outgoing, incoming };
 }
 
+function groupOutgoingTransitions(spec) {
+  return spec.transitions.reduce((groups, transition) => {
+    const fromId = transition.from === '*' ? anyNodeId : transition.from;
+    groups[fromId] ||= [];
+    groups[fromId].push(transition);
+    return groups;
+  }, {});
+}
+
 function buildHandleStyle(index, total) {
   const count = Math.max(1, total);
   return {
     top: `${((index + 1) / (count + 1)) * 100}%`,
+  };
+}
+
+function getTransitionHandlePoint(node, transitionId) {
+  if (!node) {
+    return null;
+  }
+
+  const transitions = node.data?.outgoingTransitions || [];
+  const transitionIndex = Math.max(0, transitions.findIndex((transition) => transition.id === transitionId));
+
+  return {
+    x: node.position.x + getNodeWidthByType(node.type),
+    y: node.position.y + TRANSITION_HANDLE_START_Y + transitionIndex * TRANSITION_HANDLE_STEP_Y,
   };
 }
 
@@ -655,8 +680,8 @@ function normalizeSpec(input) {
 
   spec.states.forEach((state, index) => {
     spec.ui.statePositions[state.id] ||= {
-      x: 40 + (index % 3) * 360,
-      y: 52 + Math.floor(index / 3) * 280,
+      x: 40 + (index % 3) * 560,
+      y: 52 + Math.floor(index / 3) * 320,
     };
   });
 
@@ -760,10 +785,69 @@ ${JSON.stringify(spec, null, 2)}
 `;
 }
 
+function NodeField({ label, value, onChange, textarea = false, rows = 2 }) {
+  const props = {
+    value: value ?? '',
+    onChange: (event) => onChange(event.target.value),
+  };
+
+  return (
+    <label className="node-field nodrag nowheel">
+      <span>{label}</span>
+      {textarea ? <textarea rows={rows} {...props} /> : <input {...props} />}
+    </label>
+  );
+}
+
+function TransitionTag({ transition, stateOptions, onUpdate, onDelete }) {
+  const [expanded, setExpanded] = useState(false);
+  const targetLabel = stateOptions.find((state) => state.id === transition.to)?.name || transition.to;
+
+  return (
+    <article className={`transition-tag ${expanded ? 'expanded' : ''}`}>
+      <Handle
+        id={`out-${transition.id}`}
+        className="flow-handle out transition-port"
+        type="source"
+        position={Position.Right}
+      />
+      <div className="transition-tag-summary nodrag">
+        <button className="node-toggle" type="button" onClick={() => setExpanded((value) => !value)} title={expanded ? '收起转换编辑' : '展开转换编辑'}>
+          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        </button>
+        <div className="transition-tag-text">
+          <strong>→ {targetLabel}</strong>
+          <span>{transition.condition || '未填写触发条件'}</span>
+        </div>
+        <button className="tag-delete" type="button" title="删除转换" onClick={() => onDelete?.(transition.id)}>
+          <Trash2 size={13} />
+        </button>
+      </div>
+      {expanded && (
+        <div className="transition-editor nodrag nowheel">
+          <label className="node-field">
+            <span>目标状态</span>
+            <select value={transition.to} onChange={(event) => onUpdate?.(transition.id, { to: event.target.value })}>
+              {stateOptions.map((state) => (
+                <option key={state.id} value={state.id}>{state.name} ({state.id})</option>
+              ))}
+            </select>
+          </label>
+          <NodeField label="触发条件" textarea rows={3} value={transition.condition} onChange={(value) => onUpdate?.(transition.id, { condition: value })} />
+          <NodeField label="Required Data" value={(transition.requiredData || []).join(', ')} onChange={(value) => onUpdate?.(transition.id, { requiredData: splitCsv(value) })} />
+          <NodeField label="Priority" value={String(transition.priority ?? 0)} onChange={(value) => onUpdate?.(transition.id, { priority: Number(value || 0) })} />
+          <NodeField label="Codex Notes" textarea rows={2} value={transition.codexNotes || ''} onChange={(value) => onUpdate?.(transition.id, { codexNotes: value })} />
+        </div>
+      )}
+    </article>
+  );
+}
+
 function StateNode({ data, selected }) {
+  const [expanded, setExpanded] = useState(false);
   const state = data.state;
   const inPortCount = Math.max(1, data.ports?.incoming || 0);
-  const outPortCount = Math.max(1, data.ports?.outgoing || 0);
+  const outgoingTransitions = data.outgoingTransitions || [];
 
   return (
     <div className={`state-node ${selected ? 'selected' : ''}`}>
@@ -777,49 +861,82 @@ function StateNode({ data, selected }) {
           style={buildHandleStyle(index, inPortCount)}
         />
       ))}
-      <header>
-        <span>{state.id}</span>
-        <strong>{state.name}</strong>
-      </header>
-      <p>{state.purpose}</p>
-      <dl>
-        <dt>Behavior</dt>
-        <dd>{state.behavior?.[0] || '未填写'}</dd>
-        <dt>Data</dt>
-        <dd>{state.requiredData?.join(', ') || '无'}</dd>
-      </dl>
-      {Array.from({ length: outPortCount }).map((_, index) => (
-        <Handle
-          key={`out-${index}`}
-          id={`out-${index}`}
-          className="flow-handle out"
-          type="source"
-          position={Position.Right}
-          style={buildHandleStyle(index, outPortCount)}
-        />
-      ))}
+
+      <section className="state-main">
+        <header className="state-header">
+          <div>
+            <span>{state.id}</span>
+            <strong>{state.name}</strong>
+          </div>
+          <button className="node-toggle nodrag" type="button" onClick={() => setExpanded((value) => !value)} title={expanded ? '收起状态编辑' : '展开状态编辑'}>
+            {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+          </button>
+        </header>
+        <p>{state.purpose}</p>
+        <dl>
+          <dt>Behavior</dt>
+          <dd>{state.behavior?.[0] || '未填写'}</dd>
+          <dt>Data</dt>
+          <dd>{state.requiredData?.join(', ') || '无'}</dd>
+        </dl>
+        {expanded && (
+          <div className="state-editor nodrag nowheel">
+            <NodeField label="ID" value={state.id} onChange={(value) => data.onUpdateState?.(state.id, { id: value.trim() })} />
+            <NodeField label="名称" value={state.name} onChange={(value) => data.onUpdateState?.(state.id, { name: value })} />
+            <NodeField label="目的" textarea rows={3} value={state.purpose} onChange={(value) => data.onUpdateState?.(state.id, { purpose: value })} />
+            <NodeField label="进入动作" textarea rows={2} value={state.enterAction} onChange={(value) => data.onUpdateState?.(state.id, { enterAction: value })} />
+            <NodeField label="持续行为" textarea rows={4} value={(state.behavior || []).join('\n')} onChange={(value) => data.onUpdateState?.(state.id, { behavior: splitLines(value) })} />
+            <NodeField label="退出动作" textarea rows={2} value={state.exitAction} onChange={(value) => data.onUpdateState?.(state.id, { exitAction: value })} />
+            <NodeField label="Required Data" value={(state.requiredData || []).join(', ')} onChange={(value) => data.onUpdateState?.(state.id, { requiredData: splitCsv(value) })} />
+            <NodeField label="Codex Notes" textarea rows={3} value={state.codexNotes} onChange={(value) => data.onUpdateState?.(state.id, { codexNotes: value })} />
+          </div>
+        )}
+      </section>
+
+      <section className="transition-rail nodrag nowheel">
+        <div className="rail-header">
+          <span>转换出去</span>
+          <button type="button" title="添加转换" onClick={() => data.onCreateTransition?.(state.id)}>
+            <Plus size={13} />
+          </button>
+        </div>
+        <div className="transition-list">
+          {outgoingTransitions.length ? outgoingTransitions.map((transition) => (
+            <TransitionTag
+              key={transition.id}
+              transition={transition}
+              stateOptions={data.stateOptions || []}
+              onUpdate={data.onUpdateTransition}
+              onDelete={data.onDeleteTransition}
+            />
+          )) : <p className="empty mini">暂无转换</p>}
+        </div>
+      </section>
     </div>
   );
 }
 
 function AnyNode({ selected, data }) {
-  const outPortCount = Math.max(1, data?.ports?.outgoing || 0);
+  const outgoingTransitions = data?.outgoingTransitions || [];
 
   return (
     <div className={`any-node ${selected ? 'selected' : ''}`}>
-      {Array.from({ length: outPortCount }).map((_, index) => (
-        <Handle
-          key={`out-${index}`}
-          id={`out-${index}`}
-          className="flow-handle out"
-          type="source"
-          position={Position.Right}
-          style={buildHandleStyle(index, outPortCount)}
-        />
-      ))}
-      <span>GLOBAL</span>
-      <strong>Any State</strong>
-      <p>全局转换源</p>
+      <div className="any-copy">
+        <span>GLOBAL</span>
+        <strong>Any State</strong>
+        <p>全局转换源</p>
+      </div>
+      <div className="transition-list global-list nodrag nowheel">
+        {outgoingTransitions.map((transition) => (
+          <TransitionTag
+            key={transition.id}
+            transition={transition}
+            stateOptions={data.stateOptions || []}
+            onUpdate={data.onUpdateTransition}
+            onDelete={data.onDeleteTransition}
+          />
+        ))}
+      </div>
     </div>
   );
 }
@@ -904,8 +1021,10 @@ const edgeTypes = {
   avoid: AvoidanceEdge,
 };
 
-function specToNodes(spec) {
+function specToNodes(spec, handlers = {}) {
   const { outgoing, incoming } = getTransitionCounts(spec);
+  const outgoingGroups = groupOutgoingTransitions(spec);
+  const stateOptions = spec.states.map((state) => ({ id: state.id, name: state.name }));
 
   const nodes = spec.states.map((state) => ({
     id: state.id,
@@ -913,10 +1032,13 @@ function specToNodes(spec) {
     position: spec.ui.statePositions[state.id] || { x: 0, y: 0 },
     data: {
       state,
+      stateOptions,
+      outgoingTransitions: outgoingGroups[state.id] || [],
       ports: {
         incoming: incoming[state.id] || 0,
         outgoing: outgoing[state.id] || 0,
       },
+      ...handlers,
     },
   }));
 
@@ -926,9 +1048,12 @@ function specToNodes(spec) {
       type: 'any',
       position: spec.ui.statePositions[anyNodeId] || { x: -220, y: 370 },
       data: {
+        stateOptions,
+        outgoingTransitions: outgoingGroups[anyNodeId] || [],
         ports: {
           outgoing: outgoing[anyNodeId] || 0,
         },
+        ...handlers,
       },
     });
   }
@@ -945,16 +1070,13 @@ function specToEdges(spec, nodes = []) {
     nodeMap.set(node.id, node);
   });
 
-  const sourceCursor = {};
   const targetCursor = {};
 
   const candidates = spec.transitions.map((transition) => {
     const source = transition.from === '*' ? anyNodeId : transition.from;
     const target = transition.to;
-    const sourceCount = sourceCursor[source] || 0;
     const targetCount = targetCursor[target] || 0;
 
-    sourceCursor[source] = sourceCount + 1;
     targetCursor[target] = targetCount + 1;
 
     const sourceNode = nodeMap.get(source);
@@ -962,7 +1084,7 @@ function specToEdges(spec, nodes = []) {
     const sourceBounds = getNodeBounds(sourceNode);
     const targetBounds = getNodeBounds(targetNode);
 
-    const sourcePoint = getHandlePoint(sourceNode, true, sourceCount, sourceNode?.data?.ports?.outgoing || outgoing[source] || 1);
+    const sourcePoint = getTransitionHandlePoint(sourceNode, transition.id);
     const targetPoint = getHandlePoint(targetNode, false, targetCount, targetNode?.data?.ports?.incoming || incoming[target] || 1);
 
     if (!sourcePoint || !targetPoint) {
@@ -977,9 +1099,9 @@ function specToEdges(spec, nodes = []) {
       id: transition.id,
       source,
       target,
-      sourceHandle: `out-${sourceCount}`,
+      sourceHandle: `out-${transition.id}`,
       targetHandle: `in-${targetCount}`,
-      label: transition.condition,
+      label: '',
       data: { transition },
       animated: transition.from === '*',
       className: transition.from === '*' ? 'global-edge' : '',
@@ -1182,9 +1304,9 @@ function App() {
   const [jsonDraft, setJsonDraft] = useState(() => JSON.stringify(loadSpec(), null, 2));
   const [flowInstance, setFlowInstance] = useState(null);
   const [contextMenu, setContextMenu] = useState(null);
+  const [taskPanelOpen, setTaskPanelOpen] = useState(false);
+  const [outputPanelOpen, setOutputPanelOpen] = useState(true);
 
-  const selectedState = spec.states.find((state) => state.id === selectedStateId);
-  const selectedTransition = spec.transitions.find((transition) => transition.id === selectedTransitionId);
   const promptOutput = useMemo(() => buildPrompt(spec), [spec]);
   const output = outputMode === 'json' ? jsonDraft : promptOutput;
 
@@ -1193,7 +1315,6 @@ function App() {
     localStorage.setItem(storageKey, JSON.stringify(next));
     setSpec(next);
     setJsonDraft(JSON.stringify(next, null, 2));
-    setNodes(specToNodes(next));
   }, []);
 
   useEffect(() => {
@@ -1214,13 +1335,15 @@ function App() {
     commitSpec({ ...spec, task: { ...spec.task, ...patch } });
   }, [commitSpec, spec]);
 
-  const updateState = useCallback((patch) => {
-    if (!selectedState) {
+  const updateStateById = useCallback((stateId, patch) => {
+    const previousState = spec.states.find((state) => state.id === stateId);
+
+    if (!previousState) {
       return;
     }
 
-    const previousId = selectedState.id;
-    const nextState = { ...selectedState, ...patch };
+    const previousId = previousState.id;
+    const nextState = { ...previousState, ...patch };
     const nextSpec = clone(spec);
     nextSpec.states = nextSpec.states.map((state) => state.id === previousId ? nextState : state);
 
@@ -1236,34 +1359,40 @@ function App() {
     }
 
     commitSpec(nextSpec);
-  }, [commitSpec, selectedState, spec]);
+  }, [commitSpec, spec]);
 
-  const updateTransition = useCallback((patch) => {
-    if (!selectedTransition) {
+  const updateTransitionById = useCallback((transitionId, patch) => {
+    const previousTransition = spec.transitions.find((transition) => transition.id === transitionId);
+
+    if (!previousTransition) {
       return;
     }
 
-    const nextTransition = { ...selectedTransition, ...patch };
+    const nextTransition = { ...previousTransition, ...patch };
     const nextSpec = {
       ...spec,
-      transitions: spec.transitions.map((transition) => transition.id === selectedTransition.id ? nextTransition : transition),
+      transitions: spec.transitions.map((transition) => transition.id === transitionId ? nextTransition : transition),
     };
     commitSpec(nextSpec);
-  }, [commitSpec, selectedTransition, spec]);
+  }, [commitSpec, spec]);
 
   const onNodesChange = useCallback((changes) => {
     setNodes((current) => {
       const nextNodes = applyNodeChanges(changes, current);
-      const nextSpec = clone(spec);
-      nextSpec.ui ||= {};
-      nextSpec.ui.statePositions ||= {};
+      const positionChanges = changes.filter((change) => change.type === 'position' && change.position && !change.dragging);
 
-      nextNodes.forEach((node) => {
-        nextSpec.ui.statePositions[node.id] = node.position;
-      });
+      if (positionChanges.length) {
+        const nextSpec = clone(spec);
+        nextSpec.ui ||= {};
+        nextSpec.ui.statePositions ||= {};
+        positionChanges.forEach((change) => {
+          nextSpec.ui.statePositions[change.id] = change.position;
+        });
+        localStorage.setItem(storageKey, JSON.stringify(nextSpec));
+        setSpec(nextSpec);
+        setJsonDraft(JSON.stringify(nextSpec, null, 2));
+      }
 
-      localStorage.setItem(storageKey, JSON.stringify(nextSpec));
-      setSpec(nextSpec);
       return nextNodes;
     });
   }, [spec]);
@@ -1307,7 +1436,7 @@ function App() {
       requiredData: [],
       codexNotes: '',
     });
-    nextSpec.ui.statePositions[id] = position || { x: 80 + (index % 3) * 320, y: 80 + Math.floor(index / 3) * 240 };
+    nextSpec.ui.statePositions[id] = position || { x: 80 + (index % 3) * 560, y: 80 + Math.floor(index / 3) * 300 };
     setSelectedStateId(id);
     setSelectedTransitionId('');
     commitSpec(nextSpec);
@@ -1367,6 +1496,17 @@ function App() {
     commitSpec(nextSpec);
   }, [commitSpec, spec]);
 
+  const nodeHandlers = useMemo(() => ({
+    onUpdateState: updateStateById,
+    onUpdateTransition: updateTransitionById,
+    onDeleteTransition: deleteTransition,
+    onCreateTransition: createTransition,
+  }), [createTransition, deleteTransition, updateStateById, updateTransitionById]);
+
+  useEffect(() => {
+    setNodes(specToNodes(spec, nodeHandlers));
+  }, [nodeHandlers, spec]);
+
   const getFlowMenuPosition = useCallback((event) => {
     if (!flowInstance) {
       return { x: 80, y: 80 };
@@ -1420,8 +1560,8 @@ function App() {
     const columns = Math.max(2, Math.ceil(Math.sqrt(spec.states.length)));
     nextSpec.states.forEach((state, index) => {
       nextSpec.ui.statePositions[state.id] = {
-        x: 80 + (index % columns) * 360,
-        y: 80 + Math.floor(index / columns) * 260,
+        x: 80 + (index % columns) * 560,
+        y: 80 + Math.floor(index / columns) * 320,
       };
     });
     if (nextSpec.transitions.some((transition) => transition.from === '*')) {
@@ -1479,48 +1619,6 @@ function App() {
       </header>
 
       <section className="layout">
-        <aside className="left-pane">
-          <section className="panel">
-            <div className="panel-title">任务</div>
-            <Field label="标题" value={spec.task.title} onChange={(value) => updateTask({ title: value })} />
-            <Field label="目标对象" value={spec.task.targetObject} onChange={(value) => updateTask({ targetObject: value })} />
-            <Field label="目标模块" value={spec.task.targetModule} onChange={(value) => updateTask({ targetModule: value })} />
-            <Field label="整体目标" textarea rows={4} value={spec.task.goal} onChange={(value) => updateTask({ goal: value })} />
-            <Field label="项目扫描提示" textarea rows={4} value={spec.task.projectScanHints.join('\n')} onChange={(value) => updateTask({ projectScanHints: splitLines(value) })} />
-            <Field label="实现要求" textarea rows={5} value={spec.task.implementationRequirements.join('\n')} onChange={(value) => updateTask({ implementationRequirements: splitLines(value) })} />
-          </section>
-
-          <section className="panel">
-            <div className="panel-title">状态</div>
-            {selectedState ? (
-              <>
-                <Field label="ID" value={selectedState.id} onChange={(value) => updateState({ id: value.trim() })} />
-                <Field label="名称" value={selectedState.name} onChange={(value) => updateState({ name: value })} />
-                <Field label="目的" textarea rows={3} value={selectedState.purpose} onChange={(value) => updateState({ purpose: value })} />
-                <Field label="进入动作" textarea rows={2} value={selectedState.enterAction} onChange={(value) => updateState({ enterAction: value })} />
-                <Field label="持续行为" textarea rows={5} value={selectedState.behavior.join('\n')} onChange={(value) => updateState({ behavior: splitLines(value) })} />
-                <Field label="退出动作" textarea rows={2} value={selectedState.exitAction} onChange={(value) => updateState({ exitAction: value })} />
-                <Field label="Required Data" value={selectedState.requiredData.join(', ')} onChange={(value) => updateState({ requiredData: splitCsv(value) })} />
-                <Field label="Codex Notes" textarea rows={3} value={selectedState.codexNotes} onChange={(value) => updateState({ codexNotes: value })} />
-              </>
-            ) : <p className="empty">选择一个状态节点。</p>}
-          </section>
-
-          <section className="panel">
-            <div className="panel-title">转换</div>
-            {selectedTransition ? (
-              <>
-                <Field label="From" value={selectedTransition.from} onChange={(value) => updateTransition({ from: value.trim() })} />
-                <Field label="To" value={selectedTransition.to} onChange={(value) => updateTransition({ to: value.trim() })} />
-                <Field label="触发条件" textarea rows={4} value={selectedTransition.condition} onChange={(value) => updateTransition({ condition: value })} />
-                <Field label="Required Data" value={selectedTransition.requiredData.join(', ')} onChange={(value) => updateTransition({ requiredData: splitCsv(value) })} />
-                <Field label="Priority" value={String(selectedTransition.priority)} onChange={(value) => updateTransition({ priority: Number(value || 0) })} />
-                <Field label="Codex Notes" textarea rows={3} value={selectedTransition.codexNotes} onChange={(value) => updateTransition({ codexNotes: value })} />
-              </>
-            ) : <p className="empty">选择一条连线。</p>}
-          </section>
-        </aside>
-
         <section className="canvas-pane">
           <ReactFlow
             nodes={nodes}
@@ -1594,18 +1692,51 @@ function App() {
         </section>
 
         <aside className="right-pane">
-          <section className="output-toolbar">
-            <div className="segmented">
-              <button className={outputMode === 'prompt' ? 'active' : ''} type="button" onClick={() => setOutputMode('prompt')}><Sparkles size={15} />Prompt</button>
-              <button className={outputMode === 'json' ? 'active' : ''} type="button" onClick={() => setOutputMode('json')}><FileJson size={15} />JSON</button>
-            </div>
-            <div className="icon-row">
-              <button type="button" title="复制" onClick={copyOutput}><Copy size={16} /></button>
-              <button type="button" title="下载" onClick={() => download(outputMode === 'json' ? `${spec.task.targetObject}-spec.json` : `${spec.task.targetObject}-codex-prompt.md`, output, outputMode === 'json' ? 'application/json' : 'text/markdown')}><Download size={16} /></button>
-            </div>
+          <section className={`side-section ${taskPanelOpen ? 'open' : 'collapsed'}`}>
+            <button className="section-toggle" type="button" onClick={() => setTaskPanelOpen((value) => !value)}>
+              {taskPanelOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+              <span>任务设置</span>
+            </button>
+            {taskPanelOpen && (
+              <div className="section-body">
+                <Field label="标题" value={spec.task.title} onChange={(value) => updateTask({ title: value })} />
+                <Field label="目标对象" value={spec.task.targetObject} onChange={(value) => updateTask({ targetObject: value })} />
+                <Field label="目标模块" value={spec.task.targetModule} onChange={(value) => updateTask({ targetModule: value })} />
+                <Field label="整体目标" textarea rows={4} value={spec.task.goal} onChange={(value) => updateTask({ goal: value })} />
+                <Field label="项目扫描提示" textarea rows={4} value={spec.task.projectScanHints.join('\n')} onChange={(value) => updateTask({ projectScanHints: splitLines(value) })} />
+                <Field label="实现要求" textarea rows={5} value={spec.task.implementationRequirements.join('\n')} onChange={(value) => updateTask({ implementationRequirements: splitLines(value) })} />
+              </div>
+            )}
           </section>
-          <textarea className="output" value={output} readOnly={outputMode !== 'json'} onChange={(event) => setJsonDraft(event.target.value)} spellCheck="false" />
-          <button className="apply-json" type="button" disabled={outputMode !== 'json'} onClick={applyJson}>从 JSON 应用</button>
+
+          <section className={`side-section output-section ${outputPanelOpen ? 'open' : 'collapsed'}`}>
+            <div className="output-toolbar">
+              <button className="section-toggle compact" type="button" onClick={() => setOutputPanelOpen((value) => !value)}>
+                {outputPanelOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                <span>Prompt / JSON</span>
+              </button>
+              <div className="segmented">
+                <button className={outputMode === 'prompt' ? 'active' : ''} type="button" onClick={() => {
+                  setOutputMode('prompt');
+                  setOutputPanelOpen(true);
+                }}><Sparkles size={15} />Prompt</button>
+                <button className={outputMode === 'json' ? 'active' : ''} type="button" onClick={() => {
+                  setOutputMode('json');
+                  setOutputPanelOpen(true);
+                }}><FileJson size={15} />JSON</button>
+              </div>
+              <div className="icon-row">
+                <button type="button" title="复制" onClick={copyOutput}><Copy size={16} /></button>
+                <button type="button" title="下载" onClick={() => download(outputMode === 'json' ? `${spec.task.targetObject}-spec.json` : `${spec.task.targetObject}-codex-prompt.md`, output, outputMode === 'json' ? 'application/json' : 'text/markdown')}><Download size={16} /></button>
+              </div>
+            </div>
+            {outputPanelOpen && (
+              <>
+                <textarea className="output" value={output} readOnly={outputMode !== 'json'} onChange={(event) => setJsonDraft(event.target.value)} spellCheck="false" />
+                <button className="apply-json" type="button" disabled={outputMode !== 'json'} onClick={applyJson}>从 JSON 应用</button>
+              </>
+            )}
+          </section>
         </aside>
       </section>
     </main>
