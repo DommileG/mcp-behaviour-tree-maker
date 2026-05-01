@@ -349,6 +349,14 @@ function buildRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPositi
     y: targetPoint.y + targetDir.y * EDGE_OFFSET,
   };
 
+  if (routeShape === 'grid') {
+    const gridPoints = buildGridRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPosition, routeOptions);
+
+    if (gridPoints.length) {
+      return gridPoints;
+    }
+  }
+
   const finalCenterX = Number.isFinite(centerX) ? centerX : (sourceGapped.x + targetGapped.x) / 2;
   const finalCenterY = Number.isFinite(centerY) ? centerY : (sourceGapped.y + targetGapped.y) / 2;
   const sourceBounds = routeOptions.sourceBounds;
@@ -384,6 +392,214 @@ function buildRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPositi
     targetGapped,
     targetPoint,
   ];
+}
+
+function uniqueSorted(values) {
+  return [...new Set(values
+    .filter((value) => Number.isFinite(value))
+    .map((value) => Number(value.toFixed(2))))].sort((a, b) => a - b);
+}
+
+function compressOrthogonalPoints(points) {
+  const filtered = dedupePoints(points);
+  const compressed = [];
+
+  filtered.forEach((point) => {
+    compressed.push(point);
+
+    while (compressed.length >= 3) {
+      const a = compressed[compressed.length - 3];
+      const b = compressed[compressed.length - 2];
+      const c = compressed[compressed.length - 1];
+      const sameX = Math.abs(a.x - b.x) < EDGE_COLLISION_EPSILON && Math.abs(b.x - c.x) < EDGE_COLLISION_EPSILON;
+      const sameY = Math.abs(a.y - b.y) < EDGE_COLLISION_EPSILON && Math.abs(b.y - c.y) < EDGE_COLLISION_EPSILON;
+
+      if (!sameX && !sameY) {
+        break;
+      }
+
+      compressed.splice(compressed.length - 2, 1);
+    }
+  });
+
+  return compressed;
+}
+
+function getPointKey(point) {
+  return `${point.x.toFixed(2)},${point.y.toFixed(2)}`;
+}
+
+function getGridSegmentClearanceCost(segment, blockers) {
+  let cost = 0;
+
+  blockers.forEach((bounds) => {
+    if (isHorizontal(segment)) {
+      const nearTop = Math.abs(segment.y1 - bounds.top);
+      const nearBottom = Math.abs(segment.y1 - bounds.bottom);
+      const overlap = overlapRange(segment.x1, segment.x2, bounds.left, bounds.right);
+
+      if (overlap > EDGE_COLLISION_EPSILON) {
+        cost += Math.max(0, EDGE_NODE_CLEARANCE - Math.min(nearTop, nearBottom));
+      }
+    }
+
+    if (isVertical(segment)) {
+      const nearLeft = Math.abs(segment.x1 - bounds.left);
+      const nearRight = Math.abs(segment.x1 - bounds.right);
+      const overlap = overlapRange(segment.y1, segment.y2, bounds.top, bounds.bottom);
+
+      if (overlap > EDGE_COLLISION_EPSILON) {
+        cost += Math.max(0, EDGE_NODE_CLEARANCE - Math.min(nearLeft, nearRight));
+      }
+    }
+  });
+
+  return cost;
+}
+
+function buildGridRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPosition, routeOptions = {}) {
+  const blockers = routeOptions.blockerBounds || [];
+
+  if (!blockers.length) {
+    return [];
+  }
+
+  const sourceDir = getHandleVector(sourcePosition);
+  const targetDir = getHandleVector(targetPosition);
+  const sourceGapped = {
+    x: sourcePoint.x + sourceDir.x * EDGE_OFFSET,
+    y: sourcePoint.y + sourceDir.y * EDGE_OFFSET,
+  };
+  const targetGapped = {
+    x: targetPoint.x + targetDir.x * EDGE_OFFSET,
+    y: targetPoint.y + targetDir.y * EDGE_OFFSET,
+  };
+  const laneOffset = Math.abs(routeOptions.lane || 0) * EDGE_LANE_DISTANCE;
+  const outerOffset = EDGE_NODE_CLEARANCE * 2 + laneOffset;
+  const minLeft = Math.min(...blockers.map((bounds) => bounds.left));
+  const maxRight = Math.max(...blockers.map((bounds) => bounds.right));
+  const minTop = Math.min(...blockers.map((bounds) => bounds.top));
+  const maxBottom = Math.max(...blockers.map((bounds) => bounds.bottom));
+  const xValues = [
+    sourceGapped.x,
+    targetGapped.x,
+    sourceGapped.x + sourceDir.x * outerOffset,
+    targetGapped.x + targetDir.x * outerOffset,
+    minLeft - outerOffset,
+    maxRight + outerOffset,
+  ];
+  const yValues = [
+    sourceGapped.y,
+    targetGapped.y,
+    sourceGapped.y + sourceDir.y * outerOffset,
+    targetGapped.y + targetDir.y * outerOffset,
+    minTop - outerOffset,
+    maxBottom + outerOffset,
+  ];
+
+  blockers.forEach((bounds) => {
+    xValues.push(bounds.left - EDGE_NODE_CLEARANCE, bounds.right + EDGE_NODE_CLEARANCE);
+    yValues.push(bounds.top - EDGE_NODE_CLEARANCE, bounds.bottom + EDGE_NODE_CLEARANCE);
+  });
+
+  const xCoords = uniqueSorted(xValues);
+  const yCoords = uniqueSorted(yValues);
+  const xIndex = new Map(xCoords.map((value, index) => [value.toFixed(2), index]));
+  const yIndex = new Map(yCoords.map((value, index) => [value.toFixed(2), index]));
+  const start = {
+    x: Number(sourceGapped.x.toFixed(2)),
+    y: Number(sourceGapped.y.toFixed(2)),
+  };
+  const end = {
+    x: Number(targetGapped.x.toFixed(2)),
+    y: Number(targetGapped.y.toFixed(2)),
+  };
+  const startKey = getPointKey(start);
+  const endKey = getPointKey(end);
+  const costs = new Map([[startKey, 0]]);
+  const previous = new Map();
+  const open = [{ point: start, key: startKey, priority: getPointDistance(start, end) }];
+  const visited = new Set();
+
+  while (open.length) {
+    open.sort((a, b) => a.priority - b.priority);
+    const current = open.shift();
+
+    if (visited.has(current.key)) {
+      continue;
+    }
+
+    if (current.key === endKey) {
+      break;
+    }
+
+    visited.add(current.key);
+    const xi = xIndex.get(current.point.x.toFixed(2));
+    const yi = yIndex.get(current.point.y.toFixed(2));
+    const neighbors = [];
+
+    if (xi > 0) {
+      neighbors.push({ x: xCoords[xi - 1], y: current.point.y });
+    }
+    if (xi < xCoords.length - 1) {
+      neighbors.push({ x: xCoords[xi + 1], y: current.point.y });
+    }
+    if (yi > 0) {
+      neighbors.push({ x: current.point.x, y: yCoords[yi - 1] });
+    }
+    if (yi < yCoords.length - 1) {
+      neighbors.push({ x: current.point.x, y: yCoords[yi + 1] });
+    }
+
+    neighbors.forEach((neighbor) => {
+      const segment = {
+        x1: current.point.x,
+        y1: current.point.y,
+        x2: neighbor.x,
+        y2: neighbor.y,
+      };
+
+      if (blockers.some((bounds) => segmentIntersectsBoundsInterior(segment, bounds))) {
+        return;
+      }
+
+      const nextKey = getPointKey(neighbor);
+      const stepCost = getPointDistance(current.point, neighbor) + getGridSegmentClearanceCost(segment, blockers) * 10;
+      const nextCost = costs.get(current.key) + stepCost;
+
+      if (nextCost >= (costs.get(nextKey) ?? Infinity)) {
+        return;
+      }
+
+      costs.set(nextKey, nextCost);
+      previous.set(nextKey, current.key);
+      open.push({
+        point: neighbor,
+        key: nextKey,
+        priority: nextCost + getPointDistance(neighbor, end),
+      });
+    });
+  }
+
+  if (!costs.has(endKey)) {
+    return [];
+  }
+
+  const path = [];
+  let cursor = endKey;
+
+  while (cursor) {
+    const [x, y] = cursor.split(',').map(Number);
+    path.unshift({ x, y });
+
+    if (cursor === startKey) {
+      break;
+    }
+
+    cursor = previous.get(cursor);
+  }
+
+  return compressOrthogonalPoints([sourcePoint, ...path, targetPoint]);
 }
 
 function getPointDistance(a, b) {
@@ -1282,7 +1498,7 @@ function specToEdges(spec, nodes = []) {
   });
 
   const blockerBounds = [...nodeMap.values()]
-    .map((node) => expandBounds(getNodeBounds(node), 18))
+    .map((node) => expandBounds(getNodeBounds(node), 36))
     .filter(Boolean);
   const targetCursor = {};
 
@@ -1373,7 +1589,7 @@ function specToEdges(spec, nodes = []) {
     let chosenCenterY = baseCenterY;
     let chosenRouteShape = 'center';
     let bestScore = Infinity;
-    const routeShapes = candidate.sourceBounds && candidate.targetBounds ? ['center', 'corridorY'] : ['center'];
+    const routeShapes = candidate.blockerBounds?.length ? ['grid', 'corridorY', 'center'] : ['center'];
 
     for (const lane of laneCandidates) {
       const centerX = baseCenterX + lane * EDGE_LANE_DISTANCE;
@@ -1390,6 +1606,7 @@ function specToEdges(spec, nodes = []) {
           {
             sourceBounds: candidate.sourceBounds,
             targetBounds: candidate.targetBounds,
+            blockerBounds: candidate.blockerBounds,
             lane,
             routeShape,
           },
@@ -1442,6 +1659,7 @@ function specToEdges(spec, nodes = []) {
         {
           sourceBounds: candidate.sourceBounds,
           targetBounds: candidate.targetBounds,
+          blockerBounds: candidate.blockerBounds,
           lane: 0,
           routeShape: 'auto',
         },
@@ -1522,6 +1740,7 @@ function chosenRoutePointsForEdge(edge) {
       {
         sourceBounds: edge.sourceBounds,
         targetBounds: edge.targetBounds,
+        blockerBounds: edge.blockerBounds,
         lane: edge.lane,
         routeShape: edge.routeShape,
       },
