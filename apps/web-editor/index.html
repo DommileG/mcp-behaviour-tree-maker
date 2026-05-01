@@ -68,10 +68,22 @@
 
       <section class="board">
         <div class="boardHeader">
-          <h2>状态图</h2>
-          <button id="resetDemo" type="button">恢复示例</button>
+          <h2>状态画布</h2>
+          <div>
+            <button id="autoLayout" type="button">自动排布</button>
+            <button id="resetDemo" type="button">恢复示例</button>
+          </div>
         </div>
-        <div id="stateBoard" class="stateBoard"></div>
+        <div id="canvas" class="canvas">
+          <svg id="edgeLayer" class="edgeLayer" aria-hidden="true">
+            <defs>
+              <marker id="arrowHead" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+                <path d="M 0 0 L 12 6 L 0 12 z"></path>
+              </marker>
+            </defs>
+          </svg>
+          <div id="stateBoard" class="stateBoard"></div>
+        </div>
       </section>
 
       <aside class="outputPanel">

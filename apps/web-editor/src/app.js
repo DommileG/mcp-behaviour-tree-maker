@@ -91,6 +91,15 @@ const defaultSpec = {
       codexNotes: 'Dead 状态通常是终止状态，不应再返回其他状态。'
     }
   ],
+  ui: {
+    statePositions: {
+      idle: { x: 48, y: 42 },
+      patrol: { x: 48, y: 340 },
+      chase: { x: 404, y: 164 },
+      attack: { x: 760, y: 164 },
+      dead: { x: 760, y: 458 }
+    }
+  },
   transitions: [
     {
       id: 'idle_to_patrol',
@@ -160,6 +169,7 @@ const defaultSpec = {
 
 let spec = loadSpec();
 let outputMode = 'prompt';
+let dragState = null;
 
 const $ = (id) => document.getElementById(id);
 
@@ -177,7 +187,27 @@ function loadSpec() {
 }
 
 function persist() {
+  ensureUi();
   localStorage.setItem(storageKey, JSON.stringify(spec));
+}
+
+function ensureUi() {
+  if (!spec.ui) {
+    spec.ui = {};
+  }
+
+  if (!spec.ui.statePositions) {
+    spec.ui.statePositions = {};
+  }
+
+  spec.states.forEach((state, index) => {
+    if (!spec.ui.statePositions[state.id]) {
+      spec.ui.statePositions[state.id] = {
+        x: 48 + (index % 3) * 340,
+        y: 42 + Math.floor(index / 3) * 250
+      };
+    }
+  });
 }
 
 function splitLines(value) {
@@ -279,6 +309,7 @@ ${textList(spec.task.implementationRequirements)}
 - Keep state behavior readable and isolated.
 - Do not make broad unrelated refactors.
 - If the project already has an AI/state machine framework, adapt this specification to it.
+- Ignore the \`ui\` section in JSON. It only stores WebUI card positions.
 
 ## Machine Readable JSON
 
@@ -289,6 +320,7 @@ ${JSON.stringify(spec, null, 2)}
 }
 
 function renderBoard() {
+  ensureUi();
   $('stateBoard').innerHTML = spec.states.map((state) => {
     const outgoing = spec.transitions.filter((transition) => transition.from === state.id || transition.from === '*');
     const transitionHtml = outgoing.map((transition) => `
@@ -298,12 +330,14 @@ function renderBoard() {
         <small>${transition.condition}</small>
       </li>
     `).join('');
+    const position = spec.ui.statePositions[state.id] || { x: 48, y: 42 };
 
     return `
-      <article class="stateCard">
+      <article class="stateCard" data-state-id="${state.id}" style="transform: translate(${position.x}px, ${position.y}px);">
         <header>
           <span>${state.id}</span>
           <strong>${state.name}</strong>
+          <em></em>
         </header>
         <p>${state.purpose || ''}</p>
         <dl>
@@ -318,6 +352,137 @@ function renderBoard() {
       </article>
     `;
   }).join('');
+
+  bindNodeDragging();
+  renderEdges();
+}
+
+function renderEdges() {
+  const svg = $('edgeLayer');
+  const canvas = $('canvas');
+  const canvasRect = canvas.getBoundingClientRect();
+  const nodes = new Map();
+
+  document.querySelectorAll('.stateCard').forEach((node) => {
+    const rect = node.getBoundingClientRect();
+    nodes.set(node.dataset.stateId, {
+      x: rect.left - canvasRect.left,
+      y: rect.top - canvasRect.top,
+      width: rect.width,
+      height: rect.height
+    });
+  });
+
+  const width = Math.max(canvas.clientWidth, ...Array.from(nodes.values()).map((node) => node.x + node.width + 120), 960);
+  const height = Math.max(canvas.clientHeight, ...Array.from(nodes.values()).map((node) => node.y + node.height + 120), 720);
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  svg.style.width = `${width}px`;
+  svg.style.height = `${height}px`;
+
+  const edges = spec.transitions.map((transition) => {
+    const fromNode = transition.from === '*' ? findNearestGlobalSource(nodes, transition.to) : nodes.get(transition.from);
+    const toNode = nodes.get(transition.to);
+    if (!fromNode || !toNode) {
+      return '';
+    }
+
+    const start = {
+      x: fromNode.x + fromNode.width,
+      y: fromNode.y + fromNode.height / 2
+    };
+    const end = {
+      x: toNode.x,
+      y: toNode.y + toNode.height / 2
+    };
+    const dx = Math.max(80, Math.abs(end.x - start.x) * 0.42);
+    const path = `M ${start.x} ${start.y} C ${start.x + dx} ${start.y}, ${end.x - dx} ${end.y}, ${end.x} ${end.y}`;
+    const labelX = (start.x + end.x) / 2;
+    const labelY = (start.y + end.y) / 2 - 10;
+
+    return `
+      <g class="edge ${transition.from === '*' ? 'global' : ''}">
+        <path d="${path}"></path>
+        <foreignObject x="${labelX - 110}" y="${labelY - 18}" width="220" height="44">
+          <div class="edgeLabel">${transition.condition}</div>
+        </foreignObject>
+      </g>
+    `;
+  }).join('');
+
+  svg.innerHTML = `
+    <defs>
+      <marker id="arrowHead" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+        <path d="M 0 0 L 12 6 L 0 12 z"></path>
+      </marker>
+    </defs>
+    ${edges}
+  `;
+}
+
+function findNearestGlobalSource(nodes, toId) {
+  const target = nodes.get(toId);
+  if (!target) {
+    return null;
+  }
+
+  let nearest = null;
+  let nearestDistance = Number.POSITIVE_INFINITY;
+  nodes.forEach((node, id) => {
+    if (id === toId) {
+      return;
+    }
+
+    const distance = Math.abs(node.x - target.x) + Math.abs(node.y - target.y);
+    if (distance < nearestDistance) {
+      nearest = node;
+      nearestDistance = distance;
+    }
+  });
+
+  return nearest;
+}
+
+function bindNodeDragging() {
+  document.querySelectorAll('.stateCard').forEach((card) => {
+    const header = card.querySelector('header');
+    header.addEventListener('pointerdown', (event) => {
+      const id = card.dataset.stateId;
+      const position = spec.ui.statePositions[id];
+      dragState = {
+        id,
+        startPointerX: event.clientX,
+        startPointerY: event.clientY,
+        startX: position.x,
+        startY: position.y
+      };
+      header.setPointerCapture(event.pointerId);
+      card.classList.add('dragging');
+    });
+
+    header.addEventListener('pointermove', (event) => {
+      if (!dragState || dragState.id !== card.dataset.stateId) {
+        return;
+      }
+
+      const nextX = Math.max(12, dragState.startX + event.clientX - dragState.startPointerX);
+      const nextY = Math.max(12, dragState.startY + event.clientY - dragState.startPointerY);
+      spec.ui.statePositions[dragState.id] = { x: nextX, y: nextY };
+      card.style.transform = `translate(${nextX}px, ${nextY}px)`;
+      renderEdges();
+    });
+
+    header.addEventListener('pointerup', (event) => {
+      if (!dragState) {
+        return;
+      }
+
+      header.releasePointerCapture(event.pointerId);
+      card.classList.remove('dragging');
+      dragState = null;
+      persist();
+      renderOutput();
+    });
+  });
 }
 
 function renderOutput() {
@@ -363,6 +528,15 @@ function addState() {
     codexNotes: $('stateNotes').value.trim()
   });
 
+  ensureUi();
+  if (!spec.ui.statePositions[id]) {
+    const index = spec.states.findIndex((state) => state.id === id);
+    spec.ui.statePositions[id] = {
+      x: 48 + (index % 3) * 340,
+      y: 42 + Math.floor(index / 3) * 250
+    };
+  }
+
   render();
 }
 
@@ -390,11 +564,24 @@ function addTransition() {
 function applyJson() {
   try {
     spec = JSON.parse($('output').value);
+    ensureUi();
     outputMode = 'json';
     render();
   } catch (error) {
     alert(`JSON 解析失败：${error.message}`);
   }
+}
+
+function autoLayout() {
+  ensureUi();
+  const columns = Math.max(2, Math.ceil(Math.sqrt(spec.states.length)));
+  spec.states.forEach((state, index) => {
+    spec.ui.statePositions[state.id] = {
+      x: 48 + (index % columns) * 340,
+      y: 42 + Math.floor(index / columns) * 250
+    };
+  });
+  render();
 }
 
 function download(name, content, type) {
@@ -432,6 +619,7 @@ $('applyJson').addEventListener('click', applyJson);
 $('copyOutput').addEventListener('click', copyOutput);
 $('downloadPrompt').addEventListener('click', () => download(`${spec.task.targetObject || 'unity-ai'}-codex-prompt.md`, buildPrompt(), 'text/markdown'));
 $('downloadJson').addEventListener('click', () => download(`${spec.task.targetObject || 'unity-ai'}-spec.json`, JSON.stringify(spec, null, 2), 'application/json'));
+$('autoLayout').addEventListener('click', autoLayout);
 $('resetDemo').addEventListener('click', () => {
   spec = structuredClone(defaultSpec);
   outputMode = 'prompt';

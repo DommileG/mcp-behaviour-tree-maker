@@ -28,6 +28,11 @@
     "transitions": {
       "type": "array",
       "items": { "$ref": "#/$defs/transition" }
+    },
+    "ui": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "WebUI metadata such as card positions. Codex should not treat this as implementation semantics."
     }
   },
   "$defs": {

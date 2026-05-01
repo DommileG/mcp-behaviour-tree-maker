@@ -11,8 +11,8 @@ apps/web-editor/index.html
 功能：
 
 - 编辑 Unity AI 任务目标。
-- 添加状态方格。
-- 添加自然语言转换条件。
+- 在二维画布上查看和拖动状态方格。
+- 用卡片之间的连线表达自然语言转换条件。
 - 生成 Codex Markdown prompt。
 - 同步输出机器可读 JSON。
 - 下载 JSON 文件。

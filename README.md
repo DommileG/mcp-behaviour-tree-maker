@@ -1,6 +1,6 @@
 # Unity AI Prompt Graph
 
-Web 端把“状态方格 + 自然语言行为 + 自然语言触发条件”整理成 Codex 可执行规格书。
+Web 端用类似 ComfyUI 的二维卡片画布，把“状态方格 + 自然语言行为 + 自然语言触发条件”整理成 Codex 可执行规格书。
 
 第一版先不做 MCP。当前目标是：
 
@@ -39,6 +39,7 @@ http://localhost:8080
 ## 当前产物
 
 - `apps/web-editor`：第一版 Web 应用，编辑状态方格和转换条件，生成 Codex prompt。
+- 状态方格可以在二维画布里拖动，状态转换会显示为卡片之间的连线。
 - `schemas/examples/codex-task-wolf-ai.json`：第一版规格数据示例。
 - `schemas/ai-task-graph.schema.json`：第一版 JSON 规格草案。
 - `unity`：后续 Unity 运行时资产，第一版不强依赖。

@@ -47,6 +47,12 @@
       "codexNotes": "不要在状态内部每帧 FindGameObjectWithTag。"
     }
   ],
+  "ui": {
+    "statePositions": {
+      "idle": { "x": 48, "y": 42 },
+      "chase": { "x": 404, "y": 164 }
+    }
+  },
   "transitions": [
     {
       "id": "idle_to_chase",
