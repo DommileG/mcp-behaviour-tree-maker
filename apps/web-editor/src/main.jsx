@@ -21,7 +21,7 @@ const anyNodeId = '__any__';
 const EDGE_BORDER_RADIUS = 48;
 const EDGE_OFFSET = 36;
 const EDGE_LANE_DISTANCE = 14;
-const EDGE_MAX_LANES = 12;
+const EDGE_MAX_LANES = 24;
 const EDGE_NODE_CLEARANCE = 52;
 const STATE_NODE_WIDTH = 480;
 const ANY_NODE_WIDTH = 260;
@@ -1322,8 +1322,8 @@ function specToEdges(spec, nodes = []) {
     const routeShapes = candidate.sourceBounds && candidate.targetBounds ? ['center', 'corridorY'] : ['center'];
 
     for (const lane of laneCandidates) {
-      const centerX = candidate.dominantAxis === 'horizontal' ? baseCenterX : baseCenterX + lane * EDGE_LANE_DISTANCE;
-      const centerY = candidate.dominantAxis === 'horizontal' ? baseCenterY + lane * EDGE_LANE_DISTANCE : baseCenterY;
+      const centerX = baseCenterX + lane * EDGE_LANE_DISTANCE;
+      const centerY = baseCenterY + lane * EDGE_LANE_DISTANCE;
 
       for (const routeShape of routeShapes) {
         const points = buildRoutePoints(
@@ -1356,7 +1356,7 @@ function specToEdges(spec, nodes = []) {
         const crossingIntersections = countCrossingIntersections(segments, resolved, endpointKeySet);
         const score =
           boundsHits * 100000 +
-          parallelOverlaps * 10000 +
+          parallelOverlaps * 1000000 +
           crossingIntersections * 800 +
           Math.abs(lane) * 20 +
           (routeShape === 'corridorY' ? 8 : 0) +
