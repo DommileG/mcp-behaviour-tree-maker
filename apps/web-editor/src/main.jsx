@@ -296,6 +296,9 @@ function segmentsOverlapParallel(a, b) {
 function buildRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPosition, centerX, centerY) {
   const sourceDir = getHandleVector(sourcePosition);
   const targetDir = getHandleVector(targetPosition);
+  const sameXEndpoint = Math.abs(sourcePoint.x - targetPoint.x) < EDGE_LANE_DISTANCE;
+  const horizontalOppositePorts = (sourcePosition === Position.Right || sourcePosition === Position.Left) &&
+    (targetPosition === Position.Right || targetPosition === Position.Left);
 
   const sourceGapped = {
     x: sourcePoint.x + sourceDir.x * EDGE_OFFSET,
@@ -309,6 +312,15 @@ function buildRoutePoints(sourcePoint, targetPoint, sourcePosition, targetPositi
 
   const finalCenterX = Number.isFinite(centerX) ? centerX : (sourceGapped.x + targetGapped.x) / 2;
   const finalCenterY = Number.isFinite(centerY) ? centerY : (sourceGapped.y + targetGapped.y) / 2;
+
+  if (sameXEndpoint && horizontalOppositePorts) {
+    return [
+      sourcePoint,
+      { x: finalCenterX, y: sourcePoint.y },
+      { x: finalCenterX, y: targetPoint.y },
+      targetPoint,
+    ];
+  }
 
   return [
     sourcePoint,
@@ -469,7 +481,7 @@ function edgesCross(edgeA, edgeB) {
       const iy = (isVertical(segA) ? segB.y1 : segA.y1);
       const intersection = `${ix.toFixed(2)},${iy.toFixed(2)}`;
 
-      if (!edgeA.pointKeySet.has(intersection) && !edgeB.pointKeySet.has(intersection)) {
+      if (!edgeA.endpointKeySet.has(intersection) && !edgeB.endpointKeySet.has(intersection)) {
         return true;
       }
     }
@@ -1004,7 +1016,10 @@ function specToEdges(spec, nodes = []) {
       chosenCenterY = baseCenterY;
     }
 
-    const pointKeySet = new Set(chosenPoints.map((point) => `${point.x.toFixed(2)},${point.y.toFixed(2)}`));
+    const endpointKeySet = new Set([
+      `${chosenPoints[0].x.toFixed(2)},${chosenPoints[0].y.toFixed(2)}`,
+      `${chosenPoints[chosenPoints.length - 1].x.toFixed(2)},${chosenPoints[chosenPoints.length - 1].y.toFixed(2)}`,
+    ]);
 
     resolved.push({
       ...candidate,
@@ -1012,7 +1027,7 @@ function specToEdges(spec, nodes = []) {
       centerX: chosenCenterX,
       centerY: chosenCenterY,
       segments: chosenSegments,
-      pointKeySet,
+      endpointKeySet,
     });
   }
 
@@ -1035,6 +1050,9 @@ function specToEdges(spec, nodes = []) {
       markerEnd: {
         ...edge.markerEnd,
         color,
+      },
+      style: {
+        stroke: color,
       },
       sourcePosition: edge.sourcePosition,
       targetPosition: edge.targetPosition,
