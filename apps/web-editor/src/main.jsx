@@ -2045,6 +2045,7 @@ function App() {
 
   const promptOutput = useMemo(() => buildPrompt(spec), [spec]);
   const output = outputMode === 'json' ? jsonDraft : promptOutput;
+  const panelsCollapsed = !taskPanelOpen && !outputPanelOpen;
 
   const commitSpec = useCallback((nextInput) => {
     const next = normalizeSpec(nextInput);
@@ -2365,7 +2366,7 @@ function App() {
         </div>
       </header>
 
-      <section className="layout">
+      <section className={`layout ${panelsCollapsed ? 'panels-collapsed' : ''}`}>
         <section className="canvas-pane">
           <ReactFlow
             nodes={nodes}
@@ -2441,51 +2442,66 @@ function App() {
         </section>
 
         <aside className="right-pane">
-          <section className={`side-section ${taskPanelOpen ? 'open' : 'collapsed'}`}>
-            <button className="section-toggle" type="button" onClick={() => setTaskPanelOpen((value) => !value)}>
-              {taskPanelOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-              <span>任务设置</span>
-            </button>
-            {taskPanelOpen && (
-              <div className="section-body">
-                <Field label="标题" value={spec.task.title} onChange={(value) => updateTask({ title: value })} />
-                <Field label="目标对象" value={spec.task.targetObject} onChange={(value) => updateTask({ targetObject: value })} />
-                <Field label="目标模块" value={spec.task.targetModule} onChange={(value) => updateTask({ targetModule: value })} />
-                <Field label="整体目标" textarea rows={4} value={spec.task.goal} onChange={(value) => updateTask({ goal: value })} />
-                <Field label="项目扫描提示" textarea rows={4} value={spec.task.projectScanHints.join('\n')} onChange={(value) => updateTask({ projectScanHints: splitLines(value) })} />
-                <Field label="实现要求" textarea rows={5} value={spec.task.implementationRequirements.join('\n')} onChange={(value) => updateTask({ implementationRequirements: splitLines(value) })} />
-              </div>
-            )}
-          </section>
-
-          <section className={`side-section output-section ${outputPanelOpen ? 'open' : 'collapsed'}`}>
-            <div className="output-toolbar">
-              <button className="section-toggle compact" type="button" onClick={() => setOutputPanelOpen((value) => !value)}>
-                {outputPanelOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-                <span>Prompt / JSON</span>
+          {panelsCollapsed ? (
+            <nav className="floating-panel-tabs" aria-label="右侧面板">
+              <button type="button" onClick={() => setTaskPanelOpen(true)}>
+                <ChevronRight size={14} />
+                <span>任务设置</span>
               </button>
-              <div className="segmented">
-                <button className={outputMode === 'prompt' ? 'active' : ''} type="button" onClick={() => {
-                  setOutputMode('prompt');
-                  setOutputPanelOpen(true);
-                }}><Sparkles size={15} />Prompt</button>
-                <button className={outputMode === 'json' ? 'active' : ''} type="button" onClick={() => {
-                  setOutputMode('json');
-                  setOutputPanelOpen(true);
-                }}><FileJson size={15} />JSON</button>
-              </div>
-              <div className="icon-row">
-                <button type="button" title="复制" onClick={copyOutput}><Copy size={16} /></button>
-                <button type="button" title="下载" onClick={() => download(outputMode === 'json' ? `${spec.task.targetObject}-spec.json` : `${spec.task.targetObject}-codex-prompt.md`, output, outputMode === 'json' ? 'application/json' : 'text/markdown')}><Download size={16} /></button>
-              </div>
-            </div>
-            {outputPanelOpen && (
-              <>
-                <textarea className="output" value={output} readOnly={outputMode !== 'json'} onChange={(event) => setJsonDraft(event.target.value)} spellCheck="false" />
-                <button className="apply-json" type="button" disabled={outputMode !== 'json'} onClick={applyJson}>从 JSON 应用</button>
-              </>
-            )}
-          </section>
+              <button type="button" onClick={() => setOutputPanelOpen(true)}>
+                <ChevronRight size={14} />
+                <span>Prompt</span>
+              </button>
+            </nav>
+          ) : (
+            <>
+              <section className={`side-section ${taskPanelOpen ? 'open' : 'collapsed'}`}>
+                <button className="section-toggle" type="button" onClick={() => setTaskPanelOpen((value) => !value)}>
+                  {taskPanelOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                  <span>任务设置</span>
+                </button>
+                {taskPanelOpen && (
+                  <div className="section-body">
+                    <Field label="标题" value={spec.task.title} onChange={(value) => updateTask({ title: value })} />
+                    <Field label="目标对象" value={spec.task.targetObject} onChange={(value) => updateTask({ targetObject: value })} />
+                    <Field label="目标模块" value={spec.task.targetModule} onChange={(value) => updateTask({ targetModule: value })} />
+                    <Field label="整体目标" textarea rows={4} value={spec.task.goal} onChange={(value) => updateTask({ goal: value })} />
+                    <Field label="项目扫描提示" textarea rows={4} value={spec.task.projectScanHints.join('\n')} onChange={(value) => updateTask({ projectScanHints: splitLines(value) })} />
+                    <Field label="实现要求" textarea rows={5} value={spec.task.implementationRequirements.join('\n')} onChange={(value) => updateTask({ implementationRequirements: splitLines(value) })} />
+                  </div>
+                )}
+              </section>
+
+              <section className={`side-section output-section ${outputPanelOpen ? 'open' : 'collapsed'}`}>
+                <div className="output-toolbar">
+                  <button className="section-toggle compact" type="button" onClick={() => setOutputPanelOpen((value) => !value)}>
+                    {outputPanelOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                    <span>Prompt / JSON</span>
+                  </button>
+                  <div className="segmented">
+                    <button className={outputMode === 'prompt' ? 'active' : ''} type="button" onClick={() => {
+                      setOutputMode('prompt');
+                      setOutputPanelOpen(true);
+                    }}><Sparkles size={15} />Prompt</button>
+                    <button className={outputMode === 'json' ? 'active' : ''} type="button" onClick={() => {
+                      setOutputMode('json');
+                      setOutputPanelOpen(true);
+                    }}><FileJson size={15} />JSON</button>
+                  </div>
+                  <div className="icon-row">
+                    <button type="button" title="复制" onClick={copyOutput}><Copy size={16} /></button>
+                    <button type="button" title="下载" onClick={() => download(outputMode === 'json' ? `${spec.task.targetObject}-spec.json` : `${spec.task.targetObject}-codex-prompt.md`, output, outputMode === 'json' ? 'application/json' : 'text/markdown')}><Download size={16} /></button>
+                  </div>
+                </div>
+                {outputPanelOpen && (
+                  <>
+                    <textarea className="output" value={output} readOnly={outputMode !== 'json'} onChange={(event) => setJsonDraft(event.target.value)} spellCheck="false" />
+                    <button className="apply-json" type="button" disabled={outputMode !== 'json'} onClick={applyJson}>从 JSON 应用</button>
+                  </>
+                )}
+              </section>
+            </>
+          )}
         </aside>
       </section>
     </main>
