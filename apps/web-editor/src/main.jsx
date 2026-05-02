@@ -61,7 +61,7 @@ const defaultSpec = {
   states: [
     {
       id: 'idle',
-      name: 'Idle',
+      name: '待机',
       purpose: '敌人静止等待，周期性检查附近是否有玩家。',
       enterAction: '停止移动，播放待机动画。',
       behavior: ['保持原地不动。', '每 2 秒检查一次玩家是否进入检测范围。'],
@@ -71,7 +71,7 @@ const defaultSpec = {
     },
     {
       id: 'patrol',
-      name: 'Patrol',
+      name: '巡逻',
       purpose: '敌人在出生点附近巡逻，同时寻找玩家。',
       enterAction: '选择一个巡逻点。',
       behavior: ['向当前巡逻点移动。', '到达后等待短暂时间并选择下一个巡逻点。', '持续检查玩家是否进入检测范围。'],
@@ -81,7 +81,7 @@ const defaultSpec = {
     },
     {
       id: 'chase',
-      name: 'Chase',
+      name: '追击',
       purpose: '敌人发现玩家后持续追击。',
       enterAction: '锁定当前玩家目标。',
       behavior: ['朝玩家移动。', '持续更新目标位置。', '如果目标丢失，累计丢失时间。'],
@@ -91,7 +91,7 @@ const defaultSpec = {
     },
     {
       id: 'attack',
-      name: 'Attack',
+      name: '攻击',
       purpose: '玩家进入攻击距离后执行攻击。',
       enterAction: '停止移动并面向玩家。',
       behavior: ['播放攻击动画。', '在动画命中帧造成伤害。', '攻击冷却未结束时保持攻击状态。'],
@@ -101,7 +101,7 @@ const defaultSpec = {
     },
     {
       id: 'dead',
-      name: 'Dead',
+      name: '死亡',
       purpose: '敌人死亡后停止所有 AI 行为。',
       enterAction: '禁用移动，播放死亡动画。',
       behavior: ['不再执行感知、追击或攻击。', '等待销毁或掉落逻辑。'],
@@ -197,6 +197,14 @@ function splitLines(value) {
 
 function splitCsv(value) {
   return value.split(',').map((item) => item.trim()).filter(Boolean);
+}
+
+function normalizeStateId(value) {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '');
 }
 
 function listText(items) {
@@ -1305,8 +1313,9 @@ function buildPrompt(spec) {
     const transitionText = transitions.length
       ? transitions.map((transition) => `- To ${transition.to}: ${transition.condition} (priority: ${transition.priority})`).join('\n')
       : '- 无';
+    const stateTitle = state.name?.trim() ? `\`${state.id}\` - ${state.name.trim()}` : `\`${state.id}\``;
 
-    return `### ${state.name} (\`${state.id}\`)
+    return `### ${stateTitle}
 
 Purpose:
 ${state.purpose || '未填写'}
@@ -1395,7 +1404,8 @@ function NodeField({ label, value, onChange, textarea = false, rows = 2 }) {
 
 function TransitionTag({ transition, stateOptions, onUpdate, onDelete }) {
   const [expanded, setExpanded] = useState(false);
-  const targetLabel = stateOptions.find((state) => state.id === transition.to)?.name || transition.to;
+  const targetState = stateOptions.find((state) => state.id === transition.to);
+  const targetLabel = targetState?.name?.trim() ? `${transition.to} · ${targetState.name.trim()}` : transition.to;
 
   return (
     <article className={`transition-tag ${expanded ? 'expanded' : ''}`}>
@@ -1440,6 +1450,7 @@ function TransitionTag({ transition, stateOptions, onUpdate, onDelete }) {
 function StateNode({ data, selected }) {
   const [expanded, setExpanded] = useState(false);
   const state = data.state;
+  const stateNote = state.name?.trim();
   const inPortCount = Math.max(1, data.ports?.incoming || 0);
   const outgoingTransitions = data.outgoingTransitions || [];
 
@@ -1458,9 +1469,9 @@ function StateNode({ data, selected }) {
 
       <section className="state-main">
         <header className="state-header">
-          <div>
+          <div className={stateNote ? '' : 'id-only'}>
             <span>{state.id}</span>
-            <strong>{state.name}</strong>
+            {stateNote && <strong>{stateNote}</strong>}
           </div>
           <button className="node-toggle nodrag" type="button" onClick={() => setExpanded((value) => !value)} title={expanded ? '收起状态编辑' : '展开状态编辑'}>
             {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
@@ -1475,8 +1486,13 @@ function StateNode({ data, selected }) {
         </dl>
         {expanded && (
           <div className="state-editor nodrag nowheel">
-            <NodeField label="ID" value={state.id} onChange={(value) => data.onUpdateState?.(state.id, { id: value.trim() })} />
-            <NodeField label="名称" value={state.name} onChange={(value) => data.onUpdateState?.(state.id, { name: value })} />
+            <NodeField label="ID（英文）" value={state.id} onChange={(value) => {
+              const nextId = normalizeStateId(value);
+              if (nextId) {
+                data.onUpdateState?.(state.id, { id: nextId });
+              }
+            }} />
+            <NodeField label="ID备注" value={state.name || ''} onChange={(value) => data.onUpdateState?.(state.id, { name: value })} />
             <NodeField label="目的" textarea rows={3} value={state.purpose} onChange={(value) => data.onUpdateState?.(state.id, { purpose: value })} />
             <NodeField label="进入动作" textarea rows={2} value={state.enterAction} onChange={(value) => data.onUpdateState?.(state.id, { enterAction: value })} />
             <NodeField label="持续行为" textarea rows={4} value={(state.behavior || []).join('\n')} onChange={(value) => data.onUpdateState?.(state.id, { behavior: splitLines(value) })} />
@@ -2176,7 +2192,7 @@ function App() {
     const nextSpec = clone(spec);
     nextSpec.states.push({
       id,
-      name: `State ${index}`,
+      name: '',
       purpose: '填写这个状态的目的。',
       enterAction: '',
       behavior: ['填写持续行为。'],

@@ -235,6 +235,12 @@ textarea {
   gap: 2px;
 }
 
+.state-header div.id-only span {
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 800;
+}
+
 .state-node span,
 .any-node span {
   color: var(--accent);
