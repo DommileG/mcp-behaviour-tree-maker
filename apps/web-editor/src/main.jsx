@@ -2433,6 +2433,30 @@ function App() {
     URL.revokeObjectURL(link.href);
   }, []);
 
+  const normalizeViewport = useCallback((_, viewport) => {
+    if (!flowInstance || !viewport) {
+      return;
+    }
+
+    const nextViewport = {
+      x: Math.round(viewport.x),
+      y: Math.round(viewport.y),
+      zoom: Math.round(viewport.zoom * 100) / 100,
+    };
+
+    if (
+      Math.abs(nextViewport.x - viewport.x) < 0.01 &&
+      Math.abs(nextViewport.y - viewport.y) < 0.01 &&
+      Math.abs(nextViewport.zoom - viewport.zoom) < 0.001
+    ) {
+      return;
+    }
+
+    window.requestAnimationFrame(() => {
+      flowInstance.setViewport(nextViewport, { duration: 0 });
+    });
+  }, [flowInstance]);
+
   return (
     <main className="app">
       <header className="topbar">
@@ -2462,6 +2486,7 @@ function App() {
             onPaneContextMenu={openPaneMenu}
             onNodeContextMenu={openNodeMenu}
             onEdgeContextMenu={openEdgeMenu}
+            onMoveEnd={normalizeViewport}
             onPaneClick={() => setContextMenu(null)}
             onNodeClick={(_, node) => {
               if (node.id !== anyNodeId) {

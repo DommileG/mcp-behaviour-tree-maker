@@ -188,6 +188,20 @@ textarea {
   background-size: 22px 22px;
 }
 
+.react-flow__viewport,
+.react-flow__nodes,
+.react-flow__node {
+  will-change: auto;
+}
+
+.react-flow__node,
+.state-node,
+.any-node {
+  -webkit-font-smoothing: antialiased;
+  backface-visibility: hidden;
+  text-rendering: geometricPrecision;
+}
+
 .state-node,
 .any-node {
   position: relative;
@@ -251,6 +265,7 @@ textarea {
 .state-header strong {
   min-width: 0;
   overflow: hidden;
+  font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -272,14 +287,14 @@ textarea {
 .state-node dt {
   margin-top: 8px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 6.6px;
   text-transform: uppercase;
 }
 
 .state-node dd {
   margin: 2px 0 0;
   color: var(--ink);
-  font-size: 12px;
+  font-size: 7.2px;
   line-height: 1.4;
 }
 
@@ -311,7 +326,7 @@ textarea {
 
 .node-field span {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 6.6px;
 }
 
 .node-field input,
@@ -319,7 +334,7 @@ textarea {
 .node-field textarea {
   border-radius: 6px;
   padding: 7px 8px;
-  font-size: 12px;
+  font-size: 7.2px;
 }
 
 .transition-rail {
@@ -341,7 +356,7 @@ textarea {
 
 .rail-header span {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 6.6px;
   font-weight: 800;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -378,7 +393,7 @@ textarea {
 .transition-tag-text strong {
   overflow: hidden;
   color: var(--accent);
-  font-size: 12px;
+  font-size: 7.2px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -387,7 +402,7 @@ textarea {
   display: -webkit-box;
   overflow: hidden;
   color: var(--ink);
-  font: 11px/1.35 "Avenir Next", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font: 6.6px/1.35 "Avenir Next", "PingFang SC", "Microsoft YaHei", sans-serif;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -404,7 +419,7 @@ textarea {
 
 .mini {
   padding: 8px 0;
-  font-size: 12px;
+  font-size: 7.2px;
 }
 
 .any-node {
