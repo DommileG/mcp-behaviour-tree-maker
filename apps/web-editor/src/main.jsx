@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Background,
@@ -1388,7 +1388,76 @@ ${JSON.stringify(spec, null, 2)}
 `;
 }
 
+function useBufferedInputValue(value, onChange) {
+  const externalValue = value ?? '';
+  const [draft, setDraft] = useState(externalValue);
+  const focusedRef = useRef(false);
+  const composingRef = useRef(false);
+  const externalValueRef = useRef(externalValue);
+  const onChangeRef = useRef(onChange);
+
+  useEffect(() => {
+    externalValueRef.current = externalValue;
+    if (!focusedRef.current && !composingRef.current) {
+      setDraft(externalValue);
+    }
+  }, [externalValue]);
+
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
+
+  const commit = useCallback((nextValue) => {
+    const finalValue = nextValue ?? draft;
+
+    if (finalValue !== externalValueRef.current) {
+      onChangeRef.current(finalValue);
+    }
+  }, [draft]);
+
+  const props = {
+    value: draft,
+    onFocus: () => {
+      focusedRef.current = true;
+    },
+    onChange: (event) => {
+      setDraft(event.target.value);
+    },
+    onCompositionStart: () => {
+      composingRef.current = true;
+    },
+    onCompositionEnd: (event) => {
+      composingRef.current = false;
+      setDraft(event.currentTarget.value);
+    },
+    onBlur: (event) => {
+      focusedRef.current = false;
+      composingRef.current = false;
+      setDraft(event.currentTarget.value);
+      commit(event.currentTarget.value);
+    },
+    onKeyDown: (event) => {
+      if (event.key === 'Enter' && event.currentTarget.tagName !== 'TEXTAREA' && !composingRef.current) {
+        event.currentTarget.blur();
+      }
+    },
+  };
+
+  return props;
+}
+
 function NodeField({ label, value, onChange, textarea = false, rows = 2 }) {
+  const props = useBufferedInputValue(value, onChange);
+
+  return (
+    <label className="node-field nodrag nowheel">
+      <span>{label}</span>
+      {textarea ? <textarea rows={rows} {...props} /> : <input {...props} />}
+    </label>
+  );
+}
+
+function NodeFieldImmediate({ label, value, onChange, textarea = false, rows = 2 }) {
   const props = {
     value: value ?? '',
     onChange: (event) => onChange(event.target.value),
@@ -2032,10 +2101,7 @@ function chosenRoutePointsForEdge(edge) {
 }
 
 function Field({ label, value, onChange, textarea = false, rows = 3 }) {
-  const props = {
-    value,
-    onChange: (event) => onChange(event.target.value),
-  };
+  const props = useBufferedInputValue(value, onChange);
 
   return (
     <label className="field">
