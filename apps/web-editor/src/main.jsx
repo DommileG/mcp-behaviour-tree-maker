@@ -12,11 +12,14 @@ import {
   applyEdgeChanges,
   applyNodeChanges,
 } from '@xyflow/react';
-import { ChevronDown, ChevronRight, Copy, Download, FileJson, GripVertical, LayoutGrid, Plus, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Copy, Download, FileJson, GripVertical, LayoutGrid, Plus, RotateCcw, Sparkles, Trash2, Upload } from 'lucide-react';
 import '@xyflow/react/dist/style.css';
 import './styles.css';
 
 const storageKey = 'unity-ai-prompt-graph:react-v1';
+const projectDocumentType = 'unity-ai-state-project';
+const legacyDocumentTypes = new Set(['unity-ai-codex-spec', projectDocumentType]);
+const projectFileSuffix = 'ai-state.json';
 const anyNodeId = '__any__';
 const NODE_SCALE = 3;
 const NODE_LAYOUT_VERSION = 2;
@@ -2533,6 +2536,7 @@ function App() {
   const [contactsPanelOpen, setContactsPanelOpen] = useState(false);
   const [expandedContactId, setExpandedContactId] = useState('');
   const [outputPanelOpen, setOutputPanelOpen] = useState(true);
+  const projectFileInputRef = useRef(null);
 
   const deliverableSpec = useMemo(() => deriveTransitionPriorities(spec), [spec]);
   const unconnectedTransitions = useMemo(() => getUnconnectedTransitions(spec), [spec]);
@@ -3032,12 +3036,78 @@ function App() {
     URL.revokeObjectURL(link.href);
   }, []);
 
+  const getProjectFileName = useCallback(() => {
+    const rawName = spec.task?.targetObject || spec.task?.title || 'ai_state_project';
+    const baseName = normalizeStateId(rawName) || 'ai_state_project';
+    return `${baseName}.${projectFileSuffix}`;
+  }, [spec.task?.targetObject, spec.task?.title]);
+
+  const exportProject = useCallback(() => {
+    const project = {
+      ...deriveTransitionPriorities(spec),
+      documentType: projectDocumentType,
+      schemaVersion: spec.schemaVersion || '1.0.0',
+    };
+
+    download(getProjectFileName(), JSON.stringify(project, null, 2), 'application/json;charset=utf-8');
+  }, [download, getProjectFileName, spec]);
+
+  const importProject = useCallback((event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+
+    if (!file) {
+      return;
+    }
+
+    const reader = new FileReader();
+
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        const documentType = parsed.documentType || projectDocumentType;
+
+        if (!legacyDocumentTypes.has(documentType)) {
+          window.alert(`不支持的工程文件类型：${documentType}`);
+          return;
+        }
+
+        const next = normalizeSpec({
+          ...parsed,
+          documentType: projectDocumentType,
+          schemaVersion: parsed.schemaVersion || '1.0.0',
+        });
+
+        next.documentType = projectDocumentType;
+        setSelectedStateId(next.states[0]?.id || '');
+        setSelectedTransitionId('');
+        setOutputMode('prompt');
+        commitSpec(next);
+      } catch (error) {
+        window.alert(`工程文件导入失败：${error.message}`);
+      }
+    };
+
+    reader.readAsText(file, 'utf-8');
+  }, [commitSpec]);
+
   return (
     <main className="app">
       <header className="topbar">
         <div className="title-block">
           <span>Unity AI Prompt Graph</span>
           <strong>{spec.task.title}</strong>
+        </div>
+        <div className="project-actions">
+          <input
+            ref={projectFileInputRef}
+            className="project-file-input"
+            type="file"
+            accept=".ai-state.json,.json,application/json"
+            onChange={importProject}
+          />
+          <button type="button" onClick={() => projectFileInputRef.current?.click()}><Upload size={16} />导入工程</button>
+          <button type="button" onClick={exportProject}><Download size={16} />导出工程</button>
         </div>
         <div className="top-actions">
           <button type="button" onClick={addState}><Plus size={16} />状态</button>

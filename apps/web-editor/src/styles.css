@@ -1032,3 +1032,33 @@ textarea {
   box-shadow: 0 0 0 3px rgba(89, 143, 134, 0.16);
   outline: none;
 }
+.project-actions {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  margin-left: 18px;
+}
+
+.project-file-input {
+  display: none;
+}
+
+.project-actions button {
+  align-items: center;
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(28, 74, 70, 0.16);
+  border-radius: 999px;
+  color: var(--ink);
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 14px;
+  font-weight: 900;
+  gap: 6px;
+  padding: 9px 13px;
+  white-space: nowrap;
+}
+
+.project-actions button:hover {
+  background: rgba(232, 244, 239, 0.96);
+  border-color: rgba(35, 96, 91, 0.34);
+}
