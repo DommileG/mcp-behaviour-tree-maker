@@ -52,6 +52,7 @@ const defaultSpec = {
       '搜索 Enemy、Creature、StateMachine、Animator、Movement、Health 相关脚本。',
       '检查是否已有状态机基类、移动组件、攻击组件和动画参数封装。',
       '如果已有接口或服务，优先复用项目现有结构。',
+      '审核每个状态是否只描述单次步骤或持续推进动作，不应把循环等待、转换条件或隐藏状态切换写进状态执行内容。',
     ],
     implementationRequirements: [
       '先输出计划修改的文件和原因，等待确认后再改代码。',
@@ -59,12 +60,14 @@ const defaultSpec = {
       '状态逻辑和 MonoBehaviour 生命周期保持分离。',
       '不要每帧硬编码查找 Player。',
       '优先使用已有组件和接口。',
+      '先审核状态图：如果状态内部包含循环等待、隐式进入/退出动作、隐藏转换条件或过胖行为，先指出问题并要求用户重做，不要直接生成代码。',
     ],
   },
   contacts: [
     {
       id: 'player_distance',
       name: '目标距离',
+      group: 'external',
       description: '读取自身与当前目标之间的距离。',
       returnValue: 'float，单位米。',
       suggestedInterface: 'ITargetDistanceContact',
@@ -72,6 +75,7 @@ const defaultSpec = {
     {
       id: 'detect_range',
       name: '检测范围',
+      group: 'external',
       description: '读取当前生物用于发现目标的检测半径。',
       returnValue: 'float，单位米。',
       suggestedInterface: 'IDetectionContact',
@@ -79,6 +83,7 @@ const defaultSpec = {
     {
       id: 'health',
       name: '生命状态',
+      group: 'external',
       description: '读取当前生命、最大生命和是否死亡。',
       returnValue: 'health context / bool isDead。',
       suggestedInterface: 'IHealthContact',
@@ -86,6 +91,7 @@ const defaultSpec = {
     {
       id: 'player_target',
       name: '当前目标',
+      group: 'external',
       description: '读取当前锁定的目标对象和目标有效性。',
       returnValue: 'target reference / bool isValid。',
       suggestedInterface: 'ITargetContact',
@@ -93,6 +99,7 @@ const defaultSpec = {
     {
       id: 'attack_range',
       name: '攻击距离',
+      group: 'external',
       description: '读取当前生物可执行攻击的距离阈值。',
       returnValue: 'float，单位米。',
       suggestedInterface: 'IAttackRangeContact',
@@ -100,9 +107,18 @@ const defaultSpec = {
     {
       id: 'attack_cooldown',
       name: '攻击冷却',
+      group: 'external',
       description: '读取攻击是否冷却完成。',
       returnValue: 'bool canAttack / float remainingSeconds。',
       suggestedInterface: 'IAttackCooldownContact',
+    },
+    {
+      id: 'state_completed',
+      name: '当前状态执行完毕',
+      group: 'internal',
+      description: '由当前状态执行逻辑设置，表示这个原子状态的一次执行步骤已经完成。',
+      returnValue: 'bool',
+      suggestedInterface: 'IStateCompletionContact',
     },
   ],
   states: [
@@ -1355,6 +1371,7 @@ function normalizeSpec(input) {
     spec.contacts.push({
       id,
       name: '',
+      group: 'external',
       description: '',
       returnValue: '',
       suggestedInterface: suggestContactInterface(id),
@@ -1374,6 +1391,7 @@ function normalizeSpec(input) {
       return {
         id,
         name: contact.name || '',
+        group: contact.group === 'internal' ? 'internal' : 'external',
         description: contact.description || '',
         returnValue: contact.returnValue || '',
         suggestedInterface: contact.suggestedInterface || suggestContactInterface(id),
@@ -1476,11 +1494,20 @@ ${lines}
 }
 
 function buildPrompt(spec) {
-  const contactSections = spec.contacts?.length
-    ? spec.contacts.map((contact) => `- \`${contact.id}\`${contact.name ? ` (${contact.name})` : ''}${contact.suggestedInterface ? ` / ${contact.suggestedInterface}` : ''}
+  const externalContacts = (spec.contacts || []).filter((contact) => contact.group !== 'internal');
+  const internalContacts = (spec.contacts || []).filter((contact) => contact.group === 'internal');
+  const formatContacts = (contacts) => contacts.length
+    ? contacts.map((contact) => `- \`${contact.id}\`${contact.name ? ` (${contact.name})` : ''}${contact.suggestedInterface ? ` / ${contact.suggestedInterface}` : ''}
   Description: ${contact.description || '未填写'}
   Return: ${contact.returnValue || '未填写'}`).join('\n')
     : '- 无';
+  const contactSections = `### External Contacts
+
+${formatContacts(externalContacts)}
+
+### Internal Contacts
+
+${formatContacts(internalContacts)}`;
   const stateSections = spec.states.map((state) => {
     const transitions = spec.transitions.filter((transition) => transition.from === state.id || transition.from === '*');
     const transitionText = transitions.length
@@ -1490,17 +1517,11 @@ function buildPrompt(spec) {
 
     return `### ${stateTitle}
 
-Purpose:
+Responsibility:
 ${state.purpose || '未填写'}
 
-Enter Action:
-${state.enterAction || '无'}
-
-Behavior:
+Execution:
 ${listText(state.behavior)}
-
-Exit Action:
-${state.exitAction || '无'}
 
 Transitions:
 ${transitionText}
@@ -1549,6 +1570,8 @@ ${listText(spec.task.implementationRequirements)}
 
 ## Execution Instructions For Codex
 
+- First audit the graph before code generation. Each state should be an atomic executable step or a small continuous progression.
+- If a state contains hidden loops, waiting-until logic, implicit enter/exit phases, or transition conditions inside its execution text, report the issue and ask the user to split it into explicit states/transitions before writing code.
 - Before editing, inspect the existing Unity project structure and report planned file changes.
 - Prefer existing project conventions and interfaces over new abstractions.
 - Keep state behavior readable and isolated.
@@ -1649,6 +1672,8 @@ function NodeFieldImmediate({ label, value, onChange, textarea = false, rows = 2
 
 function ContactMultiSelect({ contacts, selected, onChange }) {
   const selectedSet = new Set(selected || []);
+  const externalContacts = contacts.filter((contact) => contact.group !== 'internal');
+  const internalContacts = contacts.filter((contact) => contact.group === 'internal');
   const toggleContact = (contactId) => {
     const next = new Set(selectedSet);
 
@@ -1661,20 +1686,38 @@ function ContactMultiSelect({ contacts, selected, onChange }) {
     onChange([...next]);
   };
 
+  const renderGroup = (title, list) => {
+    if (!list.length) {
+      return null;
+    }
+
+    return (
+      <section className="contact-group">
+        <strong className="contact-group-title">{title}</strong>
+        {list.map((contact) => (
+          <label key={contact.id} className="contact-option">
+            <input
+              type="checkbox"
+              checked={selectedSet.has(contact.id)}
+              onChange={() => toggleContact(contact.id)}
+            />
+            <strong>{contact.id}</strong>
+            {contact.name && <em>{contact.name}</em>}
+          </label>
+        ))}
+      </section>
+    );
+  };
+
   return (
     <div className="contact-picker nodrag">
       <span>触点 Contacts</span>
-      {contacts.length ? contacts.map((contact) => (
-        <label key={contact.id} className="contact-option">
-          <input
-            type="checkbox"
-            checked={selectedSet.has(contact.id)}
-            onChange={() => toggleContact(contact.id)}
-          />
-          <strong>{contact.id}</strong>
-          {contact.name && <em>{contact.name}</em>}
-        </label>
-      )) : <p className="empty mini">先在右侧触点面板添加触点。</p>}
+      {contacts.length ? (
+        <>
+          {renderGroup('外部触点', externalContacts)}
+          {renderGroup('内部触点', internalContacts)}
+        </>
+      ) : <p className="empty mini">先在右侧触点面板添加触点。</p>}
     </div>
   );
 }
@@ -1917,7 +1960,7 @@ function StateNode({ data, selected }) {
         </header>
         <p>{state.purpose}</p>
         <dl>
-          <dt>Behavior</dt>
+          <dt>执行内容</dt>
           <dd>{state.behavior?.[0] || '未填写'}</dd>
         </dl>
         {expanded && (
@@ -1929,10 +1972,8 @@ function StateNode({ data, selected }) {
               }
             }} />
             <NodeField label="ID备注" value={state.name || ''} onChange={(value) => data.onUpdateState?.(state.id, { name: value })} />
-            <NodeField label="目的" textarea rows={3} value={state.purpose} onChange={(value) => data.onUpdateState?.(state.id, { purpose: value })} />
-            <NodeField label="进入动作" textarea rows={2} value={state.enterAction} onChange={(value) => data.onUpdateState?.(state.id, { enterAction: value })} />
-            <NodeField label="持续行为" textarea rows={4} value={(state.behavior || []).join('\n')} onChange={(value) => data.onUpdateState?.(state.id, { behavior: splitLines(value) })} />
-            <NodeField label="退出动作" textarea rows={2} value={state.exitAction} onChange={(value) => data.onUpdateState?.(state.id, { exitAction: value })} />
+            <NodeField label="状态职责 / 简介" textarea rows={3} value={state.purpose} onChange={(value) => data.onUpdateState?.(state.id, { purpose: value })} />
+            <NodeField label="状态执行内容" textarea rows={5} value={(state.behavior || []).join('\n')} onChange={(value) => data.onUpdateState?.(state.id, { behavior: splitLines(value) })} />
             <NodeField label="Codex Notes" textarea rows={3} value={state.codexNotes} onChange={(value) => data.onUpdateState?.(state.id, { codexNotes: value })} />
           </div>
         )}
@@ -2537,6 +2578,7 @@ function App() {
         {
           id,
           name: '',
+          group: 'external',
           description: '',
           returnValue: '',
           suggestedInterface: suggestContactInterface(id),
@@ -2779,11 +2821,8 @@ function App() {
     nextSpec.states.push({
       id,
       name: '',
-      purpose: '填写这个状态的目的。',
-      enterAction: '',
-      behavior: ['填写持续行为。'],
-      exitAction: '',
-      requiredData: [],
+      purpose: '填写这个状态的职责或简介。',
+      behavior: ['填写这个状态的执行内容。'],
       codexNotes: '',
     });
     nextSpec.ui.statePositions[id] = position || { x: 104 * NODE_SCALE + (index % 3) * 728 * NODE_SCALE, y: 80 * NODE_SCALE + Math.floor(index / 3) * 300 * NODE_SCALE };
@@ -3122,18 +3161,36 @@ function App() {
                 {contactsPanelOpen && (
                   <div className="section-body contacts-body">
                     <button className="add-contact" type="button" onClick={createContact}><Plus size={15} />添加触点</button>
-                    {(spec.contacts || []).map((contact) => (
-                      <article className="contact-card" key={contact.id}>
-                        <div className="contact-card-header">
-                          <strong>{contact.id}</strong>
-                          <button className="danger-lite" type="button" onClick={() => deleteContact(contact.id)}><Trash2 size={14} /></button>
-                        </div>
-                        <Field label="触点 ID（英文）" value={contact.id} onChange={(value) => updateContact(contact.id, { id: value })} />
-                        <Field label="ID备注" value={contact.name || ''} onChange={(value) => updateContact(contact.id, { name: value })} />
-                        <Field label="读取说明" textarea rows={3} value={contact.description || ''} onChange={(value) => updateContact(contact.id, { description: value })} />
-                        <Field label="返回值说明" textarea rows={2} value={contact.returnValue || ''} onChange={(value) => updateContact(contact.id, { returnValue: value })} />
-                        <Field label="建议接口名" value={contact.suggestedInterface || ''} onChange={(value) => updateContact(contact.id, { suggestedInterface: value })} />
-                      </article>
+                    {[
+                      { title: '外部触点', items: (spec.contacts || []).filter((contact) => contact.group !== 'internal') },
+                      { title: '内部触点', items: (spec.contacts || []).filter((contact) => contact.group === 'internal') },
+                    ].map(({ title, items }) => (
+                      <section className="contact-card-group" key={title}>
+                        <div className="contact-card-group-title">{title}</div>
+                        {items.length ? items.map((contact) => (
+                          <article className="contact-card" key={contact.id}>
+                            <div className="contact-card-header">
+                              <strong>{contact.id}</strong>
+                              <span className={`contact-badge ${contact.group === 'internal' ? 'internal' : 'external'}`}>
+                                {contact.group === 'internal' ? '内部触点' : '外部触点'}
+                              </span>
+                              <button className="danger-lite" type="button" onClick={() => deleteContact(contact.id)}><Trash2 size={14} /></button>
+                            </div>
+                            <Field label="触点 ID（英文）" value={contact.id} onChange={(value) => updateContact(contact.id, { id: value })} />
+                            <Field label="ID备注" value={contact.name || ''} onChange={(value) => updateContact(contact.id, { name: value })} />
+                            <label className="field">
+                              <span>触点类型</span>
+                              <select value={contact.group === 'internal' ? 'internal' : 'external'} onChange={(event) => updateContact(contact.id, { group: event.target.value })}>
+                                <option value="external">外部触点</option>
+                                <option value="internal">内部触点</option>
+                              </select>
+                            </label>
+                            <Field label="读取说明" textarea rows={3} value={contact.description || ''} onChange={(value) => updateContact(contact.id, { description: value })} />
+                            <Field label="返回值说明" textarea rows={2} value={contact.returnValue || ''} onChange={(value) => updateContact(contact.id, { returnValue: value })} />
+                            <Field label="建议接口名" value={contact.suggestedInterface || ''} onChange={(value) => updateContact(contact.id, { suggestedInterface: value })} />
+                          </article>
+                        )) : <p className="empty mini">暂无{title}</p>}
+                      </section>
                     ))}
                   </div>
                 )}
