@@ -1881,6 +1881,7 @@ function StateNode({ data, selected }) {
   const stateNote = state.name?.trim();
   const inPortCount = Math.max(1, data.ports?.incoming || 0);
   const outgoingTransitions = data.outgoingTransitions || [];
+  const selectedWheelClass = selected ? ' nowheel' : '';
 
   return (
     <div className={`state-node ${selected ? 'selected' : ''}`}>
@@ -1904,7 +1905,7 @@ function StateNode({ data, selected }) {
         ))}
       </section>
 
-      <section className="state-main">
+      <section className={`state-main${selectedWheelClass}`}>
         <header className="state-header">
           <div className={stateNote ? '' : 'id-only'}>
             <span>{state.id}</span>
@@ -1937,7 +1938,7 @@ function StateNode({ data, selected }) {
         )}
       </section>
 
-      <section className="transition-rail nodrag">
+      <section className={`transition-rail nodrag${selectedWheelClass}`}>
         <div className="rail-header">
           <span>转换出去</span>
           <button type="button" title="添加转换" onClick={() => data.onCreateTransition?.(state.id)}>
@@ -1960,6 +1961,7 @@ function StateNode({ data, selected }) {
 
 function AnyNode({ selected, data }) {
   const outgoingTransitions = data?.outgoingTransitions || [];
+  const selectedWheelClass = selected ? ' nowheel' : '';
 
   return (
     <div className={`any-node ${selected ? 'selected' : ''}`}>
@@ -1969,7 +1971,7 @@ function AnyNode({ selected, data }) {
         <p>全局转换源</p>
       </div>
       <TransitionList
-        className="global-list nodrag"
+        className={`global-list nodrag${selectedWheelClass}`}
         transitions={outgoingTransitions}
         stateOptions={data.stateOptions || []}
         contacts={data.contacts || []}
