@@ -2431,16 +2431,49 @@ function App() {
       .filter((change) => change.type === 'position' && change.dragging)
       .map((change) => change.id);
     const releasedPosition = changes.some((change) => change.type === 'position' && change.position && change.dragging === false);
+    const removedNodeIds = changes
+      .filter((change) => change.type === 'remove')
+      .map((change) => change.id);
 
     if (draggingIds.length) {
       setDraggingNodeIds(draggingIds);
-    } else if (releasedPosition) {
+    } else if (releasedPosition || removedNodeIds.length) {
       setDraggingNodeIds([]);
     }
 
     setNodes((current) => {
       const nextNodes = applyNodeChanges(changes, current);
       const positionChanges = changes.filter((change) => change.type === 'position' && change.position && !change.dragging);
+
+      if (removedNodeIds.length) {
+        setSpec((currentSpec) => {
+          const nextSpec = clone(currentSpec);
+          const removedStateIds = removedNodeIds.filter((id) => id !== anyNodeId);
+          const removedSet = new Set(removedStateIds);
+          const removedAny = removedNodeIds.includes(anyNodeId);
+
+          nextSpec.states = nextSpec.states.filter((state) => !removedSet.has(state.id));
+          nextSpec.transitions = nextSpec.transitions.filter((transition) => {
+            if (removedAny && transition.from === '*') {
+              return false;
+            }
+
+            return !removedSet.has(transition.from) && !removedSet.has(transition.to);
+          });
+          nextSpec.ui ||= {};
+          nextSpec.ui.statePositions ||= {};
+          removedNodeIds.forEach((id) => {
+            delete nextSpec.ui.statePositions[id];
+          });
+          localStorage.setItem(storageKey, JSON.stringify(nextSpec));
+          setJsonDraft(JSON.stringify(deriveTransitionPriorities(nextSpec), null, 2));
+          setSelectedTransitionId('');
+          setSelectedStateId((currentSelected) => (
+            removedSet.has(currentSelected) ? nextSpec.states[0]?.id || '' : currentSelected
+          ));
+          return nextSpec;
+        });
+      }
 
       if (positionChanges.length) {
         setSpec((currentSpec) => {
@@ -2463,6 +2496,24 @@ function App() {
   }, []);
 
   const onEdgesChange = useCallback((changes) => {
+    const removedEdgeIds = changes
+      .filter((change) => change.type === 'remove')
+      .map((change) => change.id);
+
+    if (removedEdgeIds.length) {
+      setSpec((currentSpec) => {
+        const removedSet = new Set(removedEdgeIds);
+        const nextSpec = {
+          ...currentSpec,
+          transitions: currentSpec.transitions.filter((transition) => !removedSet.has(transition.id)),
+        };
+        localStorage.setItem(storageKey, JSON.stringify(nextSpec));
+        setJsonDraft(JSON.stringify(deriveTransitionPriorities(nextSpec), null, 2));
+        setSelectedTransitionId((currentSelected) => (removedSet.has(currentSelected) ? '' : currentSelected));
+        return nextSpec;
+      });
+    }
+
     setEdges((current) => applyEdgeChanges(changes, current));
   }, []);
 
