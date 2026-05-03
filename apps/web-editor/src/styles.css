@@ -346,6 +346,59 @@ textarea {
   font-size: 28.8px;
 }
 
+.contact-picker {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  border: 3px solid var(--line);
+  border-radius: 18px;
+  background: #fff;
+}
+
+.contact-picker > span {
+  color: var(--muted);
+  font-size: 26.4px;
+  font-weight: 800;
+}
+
+.contact-option {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 3px solid transparent;
+  border-radius: 16px;
+  background: #f8faf5;
+}
+
+.contact-option:hover {
+  border-color: var(--accent-soft);
+}
+
+.contact-option input {
+  width: 36px;
+  height: 36px;
+}
+
+.contact-option strong {
+  overflow: hidden;
+  color: var(--accent);
+  font-family: Menlo, Consolas, monospace;
+  font-size: 24px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contact-option em {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 24px;
+  font-style: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .transition-rail {
   min-width: 0;
   min-height: 0;
@@ -614,7 +667,7 @@ textarea {
   top: 0;
   right: 0;
   display: block;
-  width: 320px;
+  width: 480px;
   min-width: 0;
   padding: 0;
   border: 0;
@@ -626,8 +679,8 @@ textarea {
 
 .floating-panel-tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  width: 320px;
+  grid-template-columns: repeat(3, 1fr);
+  width: 480px;
   border: 1px solid var(--line);
   border-top: 0;
   border-right: 0;
@@ -702,6 +755,47 @@ textarea {
   min-height: 0;
   padding: 12px;
   overflow: auto;
+}
+
+.contacts-body {
+  display: grid;
+  gap: 12px;
+}
+
+.add-contact {
+  justify-content: flex-start;
+}
+
+.contact-card {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.contact-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.contact-card-header strong {
+  overflow: hidden;
+  color: var(--accent);
+  font-family: Menlo, Consolas, monospace;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.danger-lite {
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  color: var(--accent-2);
 }
 
 .output-toolbar {
@@ -813,7 +907,7 @@ textarea {
 
   .panels-collapsed .right-pane,
   .floating-panel-tabs {
-    width: 280px;
+    width: 360px;
   }
 
 }

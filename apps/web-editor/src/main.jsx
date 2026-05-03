@@ -61,6 +61,50 @@ const defaultSpec = {
       '优先使用已有组件和接口。',
     ],
   },
+  contacts: [
+    {
+      id: 'player_distance',
+      name: '目标距离',
+      description: '读取自身与当前目标之间的距离。',
+      returnValue: 'float，单位米。',
+      suggestedInterface: 'ITargetDistanceContact',
+    },
+    {
+      id: 'detect_range',
+      name: '检测范围',
+      description: '读取当前生物用于发现目标的检测半径。',
+      returnValue: 'float，单位米。',
+      suggestedInterface: 'IDetectionContact',
+    },
+    {
+      id: 'health',
+      name: '生命状态',
+      description: '读取当前生命、最大生命和是否死亡。',
+      returnValue: 'health context / bool isDead。',
+      suggestedInterface: 'IHealthContact',
+    },
+    {
+      id: 'player_target',
+      name: '当前目标',
+      description: '读取当前锁定的目标对象和目标有效性。',
+      returnValue: 'target reference / bool isValid。',
+      suggestedInterface: 'ITargetContact',
+    },
+    {
+      id: 'attack_range',
+      name: '攻击距离',
+      description: '读取当前生物可执行攻击的距离阈值。',
+      returnValue: 'float，单位米。',
+      suggestedInterface: 'IAttackRangeContact',
+    },
+    {
+      id: 'attack_cooldown',
+      name: '攻击冷却',
+      description: '读取攻击是否冷却完成。',
+      returnValue: 'bool canAttack / float remainingSeconds。',
+      suggestedInterface: 'IAttackCooldownContact',
+    },
+  ],
   states: [
     {
       id: 'idle',
@@ -207,9 +251,18 @@ function splitCsv(value) {
 function normalizeStateId(value) {
   return value
     .trim()
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .toLowerCase()
     .replace(/[^a-z0-9_]+/g, '_')
     .replace(/^_+|_+$/g, '');
+}
+
+const normalizeContactId = normalizeStateId;
+
+function suggestContactInterface(contactId) {
+  const words = normalizeContactId(contactId).split('_').filter(Boolean);
+  const name = words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join('');
+  return name ? `I${name}Contact` : 'IContact';
 }
 
 function listText(items) {
@@ -1285,10 +1338,61 @@ function getTransitionHandlePoint(node, transitionId) {
 function normalizeSpec(input) {
   const spec = clone(input || defaultSpec);
   spec.task ||= clone(defaultSpec.task);
+  spec.contacts ||= clone(defaultSpec.contacts || []);
   spec.states ||= [];
   spec.transitions ||= [];
   spec.ui ||= {};
   spec.ui.statePositions ||= {};
+  const contactIds = new Set();
+  const ensureContact = (rawId) => {
+    const id = normalizeContactId(rawId || '');
+
+    if (!id || contactIds.has(id)) {
+      return id;
+    }
+
+    contactIds.add(id);
+    spec.contacts.push({
+      id,
+      name: '',
+      description: '',
+      returnValue: '',
+      suggestedInterface: suggestContactInterface(id),
+    });
+    return id;
+  };
+
+  spec.contacts = spec.contacts
+    .map((contact) => {
+      const id = normalizeContactId(contact.id || contact.name || '');
+
+      if (!id || contactIds.has(id)) {
+        return null;
+      }
+
+      contactIds.add(id);
+      return {
+        id,
+        name: contact.name || '',
+        description: contact.description || '',
+        returnValue: contact.returnValue || '',
+        suggestedInterface: contact.suggestedInterface || suggestContactInterface(id),
+      };
+    })
+    .filter(Boolean);
+
+  spec.states.forEach((state) => {
+    (state.requiredData || []).forEach(ensureContact);
+  });
+
+  spec.transitions.forEach((transition) => {
+    const legacyContacts = (transition.requiredData || []).map(ensureContact).filter(Boolean);
+    const requiredContacts = Array.isArray(transition.requiredContacts)
+      ? transition.requiredContacts.map(ensureContact).filter(Boolean)
+      : legacyContacts;
+    transition.requiredContacts = [...new Set(requiredContacts)];
+    delete transition.requiredData;
+  });
   const savedNodeScale = Number(spec.ui.nodeScale || 1);
 
   if (savedNodeScale !== NODE_SCALE) {
@@ -1372,10 +1476,15 @@ ${lines}
 }
 
 function buildPrompt(spec) {
+  const contactSections = spec.contacts?.length
+    ? spec.contacts.map((contact) => `- \`${contact.id}\`${contact.name ? ` (${contact.name})` : ''}${contact.suggestedInterface ? ` / ${contact.suggestedInterface}` : ''}
+  Description: ${contact.description || '未填写'}
+  Return: ${contact.returnValue || '未填写'}`).join('\n')
+    : '- 无';
   const stateSections = spec.states.map((state) => {
     const transitions = spec.transitions.filter((transition) => transition.from === state.id || transition.from === '*');
     const transitionText = transitions.length
-      ? transitions.map((transition) => `- To ${transition.to}: ${transition.condition} (priority: ${transition.priority})`).join('\n')
+      ? transitions.map((transition) => `- To ${transition.to || '未连接'}: ${transition.condition} (priority: ${transition.priority}; contacts: ${(transition.requiredContacts || []).join(', ') || 'none'})`).join('\n')
       : '- 无';
     const stateTitle = state.name?.trim() ? `\`${state.id}\` - ${state.name.trim()}` : `\`${state.id}\``;
 
@@ -1393,9 +1502,6 @@ ${listText(state.behavior)}
 Exit Action:
 ${state.exitAction || '无'}
 
-Required Data:
-${listText(state.requiredData)}
-
 Transitions:
 ${transitionText}
 
@@ -1404,7 +1510,7 @@ ${state.codexNotes || '无'}`;
   }).join('\n\n');
 
   const transitionSections = spec.transitions
-    .map((transition) => `- \`${transition.id}\`: ${transition.from} -> ${transition.to}; condition: ${transition.condition}; required data: ${(transition.requiredData || []).join(', ') || 'none'}; priority: ${transition.priority}${transition.codexNotes ? `; note: ${transition.codexNotes}` : ''}`)
+    .map((transition) => `- \`${transition.id}\`: ${transition.from} -> ${transition.to || '未连接'}; condition: ${transition.condition}; contacts: ${(transition.requiredContacts || []).join(', ') || 'none'}; priority: ${transition.priority}${transition.codexNotes ? `; note: ${transition.codexNotes}` : ''}`)
     .join('\n');
 
   return `# Unity AI State Machine Specification
@@ -1422,6 +1528,12 @@ ${spec.task.goal}
 ## Required Project Scan
 
 ${listText(spec.task.projectScanHints)}
+
+## Contacts
+
+Contacts are read-only touch points used by transition conditions. They should read BioData, components, sensors, or other external context without owning that data directly.
+
+${contactSections}
 
 ## States
 
@@ -1535,7 +1647,39 @@ function NodeFieldImmediate({ label, value, onChange, textarea = false, rows = 2
   );
 }
 
-function TransitionTag({ transition, stateOptions, onUpdate, onDelete, onDragStateChange }) {
+function ContactMultiSelect({ contacts, selected, onChange }) {
+  const selectedSet = new Set(selected || []);
+  const toggleContact = (contactId) => {
+    const next = new Set(selectedSet);
+
+    if (next.has(contactId)) {
+      next.delete(contactId);
+    } else {
+      next.add(contactId);
+    }
+
+    onChange([...next]);
+  };
+
+  return (
+    <div className="contact-picker nodrag">
+      <span>触点 Contacts</span>
+      {contacts.length ? contacts.map((contact) => (
+        <label key={contact.id} className="contact-option">
+          <input
+            type="checkbox"
+            checked={selectedSet.has(contact.id)}
+            onChange={() => toggleContact(contact.id)}
+          />
+          <strong>{contact.id}</strong>
+          {contact.name && <em>{contact.name}</em>}
+        </label>
+      )) : <p className="empty mini">先在右侧触点面板添加触点。</p>}
+    </div>
+  );
+}
+
+function TransitionTag({ transition, stateOptions, contacts, onUpdate, onDelete, onDragStateChange }) {
   const [expanded, setExpanded] = useState(false);
   const [dragging, setDragging] = useState(false);
   const tagRef = useRef(null);
@@ -1629,7 +1773,7 @@ function TransitionTag({ transition, stateOptions, onUpdate, onDelete, onDragSta
       {expanded && (
         <div className="transition-editor nodrag">
           <NodeField label="触发条件" textarea rows={3} value={transition.condition} onChange={(value) => onUpdate?.(transition.id, { condition: value })} />
-          <NodeField label="Required Data" value={(transition.requiredData || []).join(', ')} onChange={(value) => onUpdate?.(transition.id, { requiredData: splitCsv(value) })} />
+          <ContactMultiSelect contacts={contacts || []} selected={transition.requiredContacts || []} onChange={(value) => onUpdate?.(transition.id, { requiredContacts: value })} />
           <NodeField label="Codex Notes" textarea rows={2} value={transition.codexNotes || ''} onChange={(value) => onUpdate?.(transition.id, { codexNotes: value })} />
         </div>
       )}
@@ -1641,7 +1785,7 @@ function TransitionDropSlot() {
   return <div className="transition-drop-slot" />;
 }
 
-function TransitionList({ transitions, stateOptions, onUpdate, onDelete, onReorder, className = '' }) {
+function TransitionList({ transitions, stateOptions, contacts, onUpdate, onDelete, onReorder, className = '' }) {
   const [draggingId, setDraggingId] = useState('');
   const [dropIndex, setDropIndex] = useState(null);
   const sortableTransitions = transitions.filter((transition) => transition.id !== draggingId);
@@ -1718,6 +1862,7 @@ function TransitionList({ transitions, stateOptions, onUpdate, onDelete, onReord
             <TransitionTag
               transition={transition}
               stateOptions={stateOptions}
+              contacts={contacts || []}
               onUpdate={onUpdate}
               onDelete={onDelete}
               onDragStateChange={handleDragStateChange}
@@ -1773,8 +1918,6 @@ function StateNode({ data, selected }) {
         <dl>
           <dt>Behavior</dt>
           <dd>{state.behavior?.[0] || '未填写'}</dd>
-          <dt>Data</dt>
-          <dd>{state.requiredData?.join(', ') || '无'}</dd>
         </dl>
         {expanded && (
           <div className="state-editor nodrag">
@@ -1789,7 +1932,6 @@ function StateNode({ data, selected }) {
             <NodeField label="进入动作" textarea rows={2} value={state.enterAction} onChange={(value) => data.onUpdateState?.(state.id, { enterAction: value })} />
             <NodeField label="持续行为" textarea rows={4} value={(state.behavior || []).join('\n')} onChange={(value) => data.onUpdateState?.(state.id, { behavior: splitLines(value) })} />
             <NodeField label="退出动作" textarea rows={2} value={state.exitAction} onChange={(value) => data.onUpdateState?.(state.id, { exitAction: value })} />
-            <NodeField label="Required Data" value={(state.requiredData || []).join(', ')} onChange={(value) => data.onUpdateState?.(state.id, { requiredData: splitCsv(value) })} />
             <NodeField label="Codex Notes" textarea rows={3} value={state.codexNotes} onChange={(value) => data.onUpdateState?.(state.id, { codexNotes: value })} />
           </div>
         )}
@@ -1805,6 +1947,7 @@ function StateNode({ data, selected }) {
         <TransitionList
           transitions={outgoingTransitions}
           stateOptions={data.stateOptions || []}
+          contacts={data.contacts || []}
           onUpdate={data.onUpdateTransition}
           onDelete={data.onDeleteTransition}
           onReorder={data.onReorderTransition}
@@ -1829,6 +1972,7 @@ function AnyNode({ selected, data }) {
         className="global-list nodrag"
         transitions={outgoingTransitions}
         stateOptions={data.stateOptions || []}
+        contacts={data.contacts || []}
         onUpdate={data.onUpdateTransition}
         onDelete={data.onDeleteTransition}
         onReorder={data.onReorderTransition}
@@ -1991,6 +2135,7 @@ function specToNodes(spec, handlers = {}) {
     data: {
       state,
       stateOptions,
+      contacts: spec.contacts || [],
       outgoingTransitions: outgoingGroups[state.id] || [],
       ports: {
         incoming: incoming[state.id] || 0,
@@ -2007,6 +2152,7 @@ function specToNodes(spec, handlers = {}) {
       position: spec.ui.statePositions[anyNodeId] || { x: -220 * NODE_SCALE, y: 370 * NODE_SCALE },
       data: {
         stateOptions,
+        contacts: spec.contacts || [],
         outgoingTransitions: outgoingGroups[anyNodeId] || [],
         ports: {
           outgoing: outgoing[anyNodeId] || 0,
@@ -2341,6 +2487,7 @@ function App() {
   const [contextMenu, setContextMenu] = useState(null);
   const [draggingNodeIds, setDraggingNodeIds] = useState([]);
   const [taskPanelOpen, setTaskPanelOpen] = useState(false);
+  const [contactsPanelOpen, setContactsPanelOpen] = useState(false);
   const [outputPanelOpen, setOutputPanelOpen] = useState(true);
 
   const deliverableSpec = useMemo(() => deriveTransitionPriorities(spec), [spec]);
@@ -2351,7 +2498,7 @@ function App() {
     [deliverableSpec, outputBlocked, spec, unconnectedTransitions],
   );
   const output = outputBlocked ? promptOutput : outputMode === 'json' ? jsonDraft : promptOutput;
-  const panelsCollapsed = !taskPanelOpen && !outputPanelOpen;
+  const panelsCollapsed = !taskPanelOpen && !contactsPanelOpen && !outputPanelOpen;
 
   const commitSpec = useCallback((nextInput) => {
     const next = normalizeSpec(nextInput);
@@ -2376,6 +2523,74 @@ function App() {
 
   const updateTask = useCallback((patch) => {
     commitSpec({ ...spec, task: { ...spec.task, ...patch } });
+  }, [commitSpec, spec]);
+
+  const createContact = useCallback(() => {
+    const index = (spec.contacts || []).length + 1;
+    const id = `contact_${index}`;
+    commitSpec({
+      ...spec,
+      contacts: [
+        ...(spec.contacts || []),
+        {
+          id,
+          name: '',
+          description: '',
+          returnValue: '',
+          suggestedInterface: suggestContactInterface(id),
+        },
+      ],
+    });
+    setContactsPanelOpen(true);
+  }, [commitSpec, spec]);
+
+  const updateContact = useCallback((contactId, patch) => {
+    const previousContact = (spec.contacts || []).find((contact) => contact.id === contactId);
+
+    if (!previousContact) {
+      return;
+    }
+
+    const nextSpec = clone(spec);
+    const nextId = patch.id ? normalizeContactId(patch.id) : contactId;
+
+    if (!nextId) {
+      return;
+    }
+
+    nextSpec.contacts = (nextSpec.contacts || []).map((contact) => (
+      contact.id === contactId
+        ? {
+          ...contact,
+          ...patch,
+          id: nextId,
+          suggestedInterface: patch.id && !patch.suggestedInterface
+            ? suggestContactInterface(nextId)
+            : patch.suggestedInterface ?? contact.suggestedInterface,
+        }
+        : contact
+    ));
+
+    if (nextId !== contactId) {
+      nextSpec.transitions = nextSpec.transitions.map((transition) => ({
+        ...transition,
+        requiredContacts: (transition.requiredContacts || []).map((id) => id === contactId ? nextId : id),
+      }));
+    }
+
+    commitSpec(nextSpec);
+  }, [commitSpec, spec]);
+
+  const deleteContact = useCallback((contactId) => {
+    const nextSpec = {
+      ...spec,
+      contacts: (spec.contacts || []).filter((contact) => contact.id !== contactId),
+      transitions: spec.transitions.map((transition) => ({
+        ...transition,
+        requiredContacts: (transition.requiredContacts || []).filter((id) => id !== contactId),
+      })),
+    };
+    commitSpec(nextSpec);
   }, [commitSpec, spec]);
 
   const updateStateById = useCallback((stateId, patch) => {
@@ -2546,7 +2761,7 @@ function App() {
       from,
       to,
       condition: '填写转换条件。',
-      requiredData: [],
+      requiredContacts: [],
       priority: 10,
       codexNotes: '',
     };
@@ -2590,7 +2805,7 @@ function App() {
       from,
       to: '',
       condition: '填写自然语言触发条件。',
-      requiredData: [],
+      requiredContacts: [],
       priority: 10,
       codexNotes: '',
     };
@@ -2869,6 +3084,10 @@ function App() {
                 <ChevronRight size={14} />
                 <span>任务设置</span>
               </button>
+              <button type="button" onClick={() => setContactsPanelOpen(true)}>
+                <ChevronRight size={14} />
+                <span>触点</span>
+              </button>
               <button type="button" onClick={() => setOutputPanelOpen(true)}>
                 <ChevronRight size={14} />
                 <span>Prompt</span>
@@ -2889,6 +3108,31 @@ function App() {
                     <Field label="整体目标" textarea rows={4} value={spec.task.goal} onChange={(value) => updateTask({ goal: value })} />
                     <Field label="项目扫描提示" textarea rows={4} value={spec.task.projectScanHints.join('\n')} onChange={(value) => updateTask({ projectScanHints: splitLines(value) })} />
                     <Field label="实现要求" textarea rows={5} value={spec.task.implementationRequirements.join('\n')} onChange={(value) => updateTask({ implementationRequirements: splitLines(value) })} />
+                  </div>
+                )}
+              </section>
+
+              <section className={`side-section contacts-section ${contactsPanelOpen ? 'open' : 'collapsed'}`}>
+                <button className="section-toggle" type="button" onClick={() => setContactsPanelOpen((value) => !value)}>
+                  {contactsPanelOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                  <span>触点 Contacts</span>
+                </button>
+                {contactsPanelOpen && (
+                  <div className="section-body contacts-body">
+                    <button className="add-contact" type="button" onClick={createContact}><Plus size={15} />添加触点</button>
+                    {(spec.contacts || []).map((contact) => (
+                      <article className="contact-card" key={contact.id}>
+                        <div className="contact-card-header">
+                          <strong>{contact.id}</strong>
+                          <button className="danger-lite" type="button" onClick={() => deleteContact(contact.id)}><Trash2 size={14} /></button>
+                        </div>
+                        <Field label="触点 ID（英文）" value={contact.id} onChange={(value) => updateContact(contact.id, { id: value })} />
+                        <Field label="ID备注" value={contact.name || ''} onChange={(value) => updateContact(contact.id, { name: value })} />
+                        <Field label="读取说明" textarea rows={3} value={contact.description || ''} onChange={(value) => updateContact(contact.id, { description: value })} />
+                        <Field label="返回值说明" textarea rows={2} value={contact.returnValue || ''} onChange={(value) => updateContact(contact.id, { returnValue: value })} />
+                        <Field label="建议接口名" value={contact.suggestedInterface || ''} onChange={(value) => updateContact(contact.id, { suggestedInterface: value })} />
+                      </article>
+                    ))}
                   </div>
                 )}
               </section>
