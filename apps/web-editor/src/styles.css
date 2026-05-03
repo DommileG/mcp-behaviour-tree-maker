@@ -217,7 +217,7 @@ textarea {
   width: 1872px;
   height: 900px;
   display: grid;
-  grid-template-columns: 55% 40% 5%;
+  grid-template-columns: 5% 55% 40%;
 }
 
 .state-node.selected,
@@ -231,7 +231,7 @@ textarea {
   min-height: 0;
   overflow: auto;
   border-right: 3px solid var(--line);
-  border-radius: 24px 0 0 24px;
+  border-radius: 0;
 }
 
 .state-header {
@@ -350,8 +350,7 @@ textarea {
   min-width: 0;
   min-height: 0;
   padding: 30px;
-  border-right: 3px solid var(--line);
-  border-radius: 0;
+  border-radius: 0 24px 24px 0;
   background: #f8faf5;
   overflow: auto;
 }
@@ -362,7 +361,8 @@ textarea {
   place-items: center;
   min-width: 0;
   min-height: 0;
-  border-radius: 0 24px 24px 0;
+  border-right: 3px solid var(--line);
+  border-radius: 24px 0 0 24px;
   background:
     linear-gradient(180deg, rgba(0, 108, 103, 0.12), rgba(0, 108, 103, 0.03)),
     #edf6f3;
@@ -489,14 +489,14 @@ textarea {
 }
 
 .flow-handle.in.target-port {
-  left: auto;
-  right: -18px;
+  left: -18px;
+  right: auto;
 }
 
 .target-drop-zone {
   top: 0 !important;
-  right: 0 !important;
-  left: auto !important;
+  left: 0 !important;
+  right: auto !important;
   z-index: 2;
   width: 100% !important;
   height: 100% !important;

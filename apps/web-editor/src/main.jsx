@@ -249,13 +249,13 @@ function getHandlePoint(node, isSource, handleIndex, handleTotal) {
 
   const width = getNodeWidthByType(node.type);
   return {
-    x: node.position.x + width,
+    x: node.position.x + (isSource ? width : 0),
     y: node.position.y + NODE_PORT_HEIGHT * estimateHandleY(handleIndex, handleTotal),
   };
 }
 
 function getHandleDirection(isSource) {
-  return Position.Right;
+  return isSource ? Position.Right : Position.Left;
 }
 
 function getHandleVector(position) {
@@ -1582,6 +1582,26 @@ function StateNode({ data, selected }) {
 
   return (
     <div className={`state-node ${selected ? 'selected' : ''}`}>
+      <section className="target-rail">
+        <span>TO</span>
+        <Handle
+          id="in-drop"
+          className="target-drop-zone"
+          type="target"
+          position={Position.Left}
+        />
+        {Array.from({ length: inPortCount }).map((_, index) => (
+          <Handle
+            key={`in-${index}`}
+            id={`in-${index}`}
+            className="flow-handle in target-port"
+            type="target"
+            position={Position.Left}
+            style={buildHandleStyle(index, inPortCount)}
+          />
+        ))}
+      </section>
+
       <section className="state-main">
         <header className="state-header">
           <div className={stateNote ? '' : 'id-only'}>
@@ -1638,25 +1658,6 @@ function StateNode({ data, selected }) {
         </div>
       </section>
 
-      <section className="target-rail">
-        <span>TO</span>
-        <Handle
-          id="in-drop"
-          className="target-drop-zone"
-          type="target"
-          position={Position.Right}
-        />
-        {Array.from({ length: inPortCount }).map((_, index) => (
-          <Handle
-            key={`in-${index}`}
-            id={`in-${index}`}
-            className="flow-handle in target-port"
-            type="target"
-            position={Position.Right}
-            style={buildHandleStyle(index, inPortCount)}
-          />
-        ))}
-      </section>
     </div>
   );
 }
