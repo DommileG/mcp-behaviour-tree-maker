@@ -1535,10 +1535,9 @@ function NodeFieldImmediate({ label, value, onChange, textarea = false, rows = 2
   );
 }
 
-function TransitionTag({ transition, stateOptions, onUpdate, onDelete, onReorder }) {
+function TransitionTag({ transition, stateOptions, onUpdate, onDelete, onDragStateChange }) {
   const [expanded, setExpanded] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [dropPlacement, setDropPlacement] = useState('');
   const tagRef = useRef(null);
   const dragPreviewRef = useRef(null);
   const targetState = stateOptions.find((state) => state.id === transition.to);
@@ -1557,6 +1556,7 @@ function TransitionTag({ transition, stateOptions, onUpdate, onDelete, onReorder
     event.dataTransfer.setData('application/x-transition-id', transition.id);
     event.dataTransfer.setData('text/plain', transition.id);
     setDragging(true);
+    onDragStateChange?.(transition.id, true);
     clearDragPreview();
 
     if (tagRef.current) {
@@ -1587,48 +1587,15 @@ function TransitionTag({ transition, stateOptions, onUpdate, onDelete, onReorder
   }, [clearDragPreview, transition.id]);
   const handleDragEnd = useCallback(() => {
     setDragging(false);
-    setDropPlacement('');
+    onDragStateChange?.(transition.id, false);
     clearDragPreview();
-  }, [clearDragPreview]);
-  const handleDragOver = useCallback((event) => {
-    const draggedId = Array.from(event.dataTransfer.types).includes('application/x-transition-id');
-
-    if (draggedId) {
-      event.preventDefault();
-      event.dataTransfer.dropEffect = 'move';
-      const rect = event.currentTarget.getBoundingClientRect();
-      const placement = event.clientY > rect.top + rect.height / 2 ? 'after' : 'before';
-      setDropPlacement(placement);
-    }
-  }, []);
-  const handleDragLeave = useCallback((event) => {
-    if (!event.currentTarget.contains(event.relatedTarget)) {
-      setDropPlacement('');
-    }
-  }, []);
-  const handleDrop = useCallback((event) => {
-    const draggedId = event.dataTransfer.getData('application/x-transition-id');
-
-    if (!draggedId || draggedId === transition.id) {
-      setDropPlacement('');
-      return;
-    }
-
-    event.preventDefault();
-    event.stopPropagation();
-    const rect = event.currentTarget.getBoundingClientRect();
-    const placement = event.clientY > rect.top + rect.height / 2 ? 'after' : 'before';
-    setDropPlacement('');
-    onReorder?.(draggedId, transition.id, placement);
-  }, [onReorder, transition.id]);
+  }, [clearDragPreview, onDragStateChange, transition.id]);
 
   return (
     <article
       ref={tagRef}
-      className={`transition-tag ${expanded ? 'expanded' : ''} ${dragging ? 'dragging' : ''} ${dropPlacement ? `drop-${dropPlacement}` : ''}`}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
+      className={`transition-tag ${expanded ? 'expanded' : ''} ${dragging ? 'dragging' : ''}`}
+      data-transition-id={transition.id}
     >
       <Handle
         id={`out-${transition.id}`}
@@ -1667,6 +1634,99 @@ function TransitionTag({ transition, stateOptions, onUpdate, onDelete, onReorder
         </div>
       )}
     </article>
+  );
+}
+
+function TransitionDropSlot() {
+  return <div className="transition-drop-slot" />;
+}
+
+function TransitionList({ transitions, stateOptions, onUpdate, onDelete, onReorder, className = '' }) {
+  const [draggingId, setDraggingId] = useState('');
+  const [dropIndex, setDropIndex] = useState(null);
+  const sortableTransitions = transitions.filter((transition) => transition.id !== draggingId);
+  let sortableCursor = 0;
+
+  const handleDragStateChange = useCallback((transitionId, isDragging) => {
+    setDraggingId(isDragging ? transitionId : '');
+    if (!isDragging) {
+      setDropIndex(null);
+    }
+  }, []);
+
+  const handleDragOver = useCallback((event) => {
+    const hasTransitionDrag = Array.from(event.dataTransfer.types).includes('application/x-transition-id');
+
+    if (!hasTransitionDrag) {
+      return;
+    }
+
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    const items = Array.from(event.currentTarget.querySelectorAll('.transition-tag:not(.dragging)'));
+    const nextIndex = items.findIndex((item) => {
+      const rect = item.getBoundingClientRect();
+      return event.clientY < rect.top + rect.height / 2;
+    });
+
+    setDropIndex(nextIndex < 0 ? items.length : nextIndex);
+  }, []);
+
+  const handleDragLeave = useCallback((event) => {
+    if (!event.currentTarget.contains(event.relatedTarget)) {
+      setDropIndex(null);
+    }
+  }, []);
+
+  const handleDrop = useCallback((event) => {
+    const draggedId = event.dataTransfer.getData('application/x-transition-id');
+
+    if (!draggedId) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+    const insertIndex = dropIndex ?? sortableTransitions.length;
+
+    if (!sortableTransitions.length) {
+      setDropIndex(null);
+      setDraggingId('');
+      return;
+    }
+
+    if (insertIndex <= 0) {
+      onReorder?.(draggedId, sortableTransitions[0].id, 'before');
+    } else if (insertIndex >= sortableTransitions.length) {
+      onReorder?.(draggedId, sortableTransitions[sortableTransitions.length - 1].id, 'after');
+    } else {
+      onReorder?.(draggedId, sortableTransitions[insertIndex].id, 'before');
+    }
+
+    setDropIndex(null);
+    setDraggingId('');
+  }, [dropIndex, onReorder, sortableTransitions]);
+
+  return (
+    <div className={`transition-list ${className}`} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
+      {transitions.length ? transitions.map((transition) => {
+        const currentSortableIndex = transition.id === draggingId ? null : sortableCursor++;
+
+        return (
+          <React.Fragment key={transition.id}>
+            {currentSortableIndex !== null && dropIndex === currentSortableIndex && <TransitionDropSlot />}
+            <TransitionTag
+              transition={transition}
+              stateOptions={stateOptions}
+              onUpdate={onUpdate}
+              onDelete={onDelete}
+              onDragStateChange={handleDragStateChange}
+            />
+          </React.Fragment>
+        );
+      }) : <p className="empty mini">暂无转换</p>}
+      {transitions.length > 0 && dropIndex === sortableTransitions.length && <TransitionDropSlot />}
+    </div>
   );
 }
 
@@ -1742,18 +1802,13 @@ function StateNode({ data, selected }) {
             <Plus size={13} />
           </button>
         </div>
-        <div className="transition-list">
-          {outgoingTransitions.length ? outgoingTransitions.map((transition) => (
-            <TransitionTag
-              key={transition.id}
-              transition={transition}
-              stateOptions={data.stateOptions || []}
-              onUpdate={data.onUpdateTransition}
-              onDelete={data.onDeleteTransition}
-              onReorder={data.onReorderTransition}
-            />
-          )) : <p className="empty mini">暂无转换</p>}
-        </div>
+        <TransitionList
+          transitions={outgoingTransitions}
+          stateOptions={data.stateOptions || []}
+          onUpdate={data.onUpdateTransition}
+          onDelete={data.onDeleteTransition}
+          onReorder={data.onReorderTransition}
+        />
       </section>
 
     </div>
@@ -1770,18 +1825,14 @@ function AnyNode({ selected, data }) {
         <strong>Any State</strong>
         <p>全局转换源</p>
       </div>
-      <div className="transition-list global-list nodrag nowheel">
-        {outgoingTransitions.map((transition) => (
-          <TransitionTag
-            key={transition.id}
-            transition={transition}
-            stateOptions={data.stateOptions || []}
-            onUpdate={data.onUpdateTransition}
-            onDelete={data.onDeleteTransition}
-            onReorder={data.onReorderTransition}
-          />
-        ))}
-      </div>
+      <TransitionList
+        className="global-list nodrag nowheel"
+        transitions={outgoingTransitions}
+        stateOptions={data.stateOptions || []}
+        onUpdate={data.onUpdateTransition}
+        onDelete={data.onDeleteTransition}
+        onReorder={data.onReorderTransition}
+      />
     </div>
   );
 }
