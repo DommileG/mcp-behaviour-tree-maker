@@ -406,6 +406,10 @@ textarea {
   box-shadow: 0 24px 54px rgba(24, 34, 31, 0.08);
 }
 
+.transition-tag.dragging {
+  opacity: 0.45;
+}
+
 .transition-tag-summary {
   display: grid;
   grid-template-columns: 72px 84px minmax(0, 1fr) 84px;

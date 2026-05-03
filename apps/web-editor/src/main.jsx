@@ -1537,6 +1537,8 @@ function NodeFieldImmediate({ label, value, onChange, textarea = false, rows = 2
 
 function TransitionTag({ transition, stateOptions, onUpdate, onDelete, onReorder }) {
   const [expanded, setExpanded] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const tagRef = useRef(null);
   const targetState = stateOptions.find((state) => state.id === transition.to);
   const targetLabel = transition.to
     ? targetState?.name?.trim() ? `${transition.to} · ${targetState.name.trim()}` : transition.to
@@ -1546,7 +1548,20 @@ function TransitionTag({ transition, stateOptions, onUpdate, onDelete, onReorder
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('application/x-transition-id', transition.id);
     event.dataTransfer.setData('text/plain', transition.id);
+    setDragging(true);
+
+    if (tagRef.current) {
+      const rect = tagRef.current.getBoundingClientRect();
+      event.dataTransfer.setDragImage(
+        tagRef.current,
+        Math.max(0, event.clientX - rect.left),
+        Math.max(0, event.clientY - rect.top),
+      );
+    }
   }, [transition.id]);
+  const handleDragEnd = useCallback(() => {
+    setDragging(false);
+  }, []);
   const handleDragOver = useCallback((event) => {
     const draggedId = Array.from(event.dataTransfer.types).includes('application/x-transition-id');
 
@@ -1570,7 +1585,7 @@ function TransitionTag({ transition, stateOptions, onUpdate, onDelete, onReorder
   }, [onReorder, transition.id]);
 
   return (
-    <article className={`transition-tag ${expanded ? 'expanded' : ''}`} onDragOver={handleDragOver} onDrop={handleDrop}>
+    <article ref={tagRef} className={`transition-tag ${expanded ? 'expanded' : ''} ${dragging ? 'dragging' : ''}`} onDragOver={handleDragOver} onDrop={handleDrop}>
       <Handle
         id={`out-${transition.id}`}
         className="flow-handle out transition-port"
@@ -1584,6 +1599,7 @@ function TransitionTag({ transition, stateOptions, onUpdate, onDelete, onReorder
           draggable
           title="拖动排序"
           onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
           onPointerDown={(event) => event.stopPropagation()}
         >
           <GripVertical size={15} />
