@@ -19,6 +19,7 @@ import './styles.css';
 const storageKey = 'unity-ai-prompt-graph:react-v1';
 const anyNodeId = '__any__';
 const NODE_SCALE = 3;
+const NODE_LAYOUT_VERSION = 2;
 const EDGE_BORDER_RADIUS = 48 * NODE_SCALE;
 const EDGE_OFFSET = 36 * NODE_SCALE;
 const EDGE_LANE_DISTANCE = 14 * NODE_SCALE;
@@ -27,11 +28,12 @@ const EDGE_NODE_CLEARANCE = 52 * NODE_SCALE;
 const EDGE_CARD_AVOIDANCE_MARGIN = 8 * NODE_SCALE;
 const EDGE_CARD_ROUTE_MARGIN = 10 * NODE_SCALE;
 const EDGE_DIRECT_ROUTE_LIMIT = EDGE_NODE_CLEARANCE * 2;
-const STATE_NODE_WIDTH = 480 * NODE_SCALE;
+const STATE_NODE_WIDTH = 624 * NODE_SCALE;
 const ANY_NODE_WIDTH = 260 * NODE_SCALE;
 const NODE_PORT_HEIGHT = 300 * NODE_SCALE;
 const TRANSITION_HANDLE_START_Y = 68 * NODE_SCALE;
 const TRANSITION_HANDLE_STEP_Y = 64 * NODE_SCALE;
+const STATE_SOURCE_X_RATIO = 0.95;
 const EDGE_COLLISION_EPSILON = 0.1;
 const CROSSING_COLOR_HUE = 177;
 const CROSSING_COLOR_SATURATION = 56;
@@ -178,13 +180,14 @@ const defaultSpec = {
   ],
   ui: {
     nodeScale: NODE_SCALE,
+    nodeLayoutVersion: NODE_LAYOUT_VERSION,
     statePositions: {
-      [anyNodeId]: { x: -220 * NODE_SCALE, y: 370 * NODE_SCALE },
-      idle: { x: 40 * NODE_SCALE, y: 52 * NODE_SCALE },
-      patrol: { x: 40 * NODE_SCALE, y: 360 * NODE_SCALE },
-      chase: { x: 600 * NODE_SCALE, y: 200 * NODE_SCALE },
-      attack: { x: 1160 * NODE_SCALE, y: 200 * NODE_SCALE },
-      dead: { x: 1160 * NODE_SCALE, y: 520 * NODE_SCALE },
+      [anyNodeId]: { x: -286 * NODE_SCALE, y: 370 * NODE_SCALE },
+      idle: { x: 52 * NODE_SCALE, y: 52 * NODE_SCALE },
+      patrol: { x: 52 * NODE_SCALE, y: 360 * NODE_SCALE },
+      chase: { x: 780 * NODE_SCALE, y: 200 * NODE_SCALE },
+      attack: { x: 1508 * NODE_SCALE, y: 200 * NODE_SCALE },
+      dead: { x: 1508 * NODE_SCALE, y: 520 * NODE_SCALE },
     },
   },
 };
@@ -246,13 +249,13 @@ function getHandlePoint(node, isSource, handleIndex, handleTotal) {
 
   const width = getNodeWidthByType(node.type);
   return {
-    x: node.position.x + (isSource ? width : 0),
+    x: node.position.x + width,
     y: node.position.y + NODE_PORT_HEIGHT * estimateHandleY(handleIndex, handleTotal),
   };
 }
 
 function getHandleDirection(isSource) {
-  return isSource ? Position.Right : Position.Left;
+  return Position.Right;
 }
 
 function getHandleVector(position) {
@@ -1230,7 +1233,9 @@ function getTransitionCounts(spec) {
     const toId = transition.to;
 
     outgoing[fromId] = (outgoing[fromId] || 0) + 1;
-    incoming[toId] = (incoming[toId] || 0) + 1;
+    if (toId) {
+      incoming[toId] = (incoming[toId] || 0) + 1;
+    }
   });
 
   return { outgoing, incoming };
@@ -1267,9 +1272,12 @@ function getTransitionHandlePoint(node, transitionId) {
 
   const transitions = node.data?.outgoingTransitions || [];
   const transitionIndex = Math.max(0, transitions.findIndex((transition) => transition.id === transitionId));
+  const sourceX = node.type === 'state'
+    ? node.position.x + STATE_NODE_WIDTH * STATE_SOURCE_X_RATIO
+    : node.position.x + getNodeWidthByType(node.type);
 
   return {
-    x: node.position.x + getNodeWidthByType(node.type),
+    x: sourceX,
     y: node.position.y + TRANSITION_HANDLE_START_Y + transitionIndex * TRANSITION_HANDLE_STEP_Y,
   };
 }
@@ -1294,15 +1302,25 @@ function normalizeSpec(input) {
     spec.ui.nodeScale = NODE_SCALE;
   }
 
+  if (spec.ui.nodeLayoutVersion !== NODE_LAYOUT_VERSION) {
+    Object.entries(spec.ui.statePositions).forEach(([id, position]) => {
+      spec.ui.statePositions[id] = {
+        x: position.x * 1.3,
+        y: position.y,
+      };
+    });
+    spec.ui.nodeLayoutVersion = NODE_LAYOUT_VERSION;
+  }
+
   spec.states.forEach((state, index) => {
     spec.ui.statePositions[state.id] ||= {
-      x: 40 * NODE_SCALE + (index % 3) * 560 * NODE_SCALE,
+      x: 52 * NODE_SCALE + (index % 3) * 728 * NODE_SCALE,
       y: 52 * NODE_SCALE + Math.floor(index / 3) * 320 * NODE_SCALE,
     };
   });
 
   if (spec.transitions.some((transition) => transition.from === '*')) {
-    spec.ui.statePositions[anyNodeId] ||= { x: -220 * NODE_SCALE, y: 370 * NODE_SCALE };
+    spec.ui.statePositions[anyNodeId] ||= { x: -286 * NODE_SCALE, y: 370 * NODE_SCALE };
   }
 
   return spec;
@@ -1319,6 +1337,38 @@ function loadSpec() {
   } catch {
     return normalizeSpec(defaultSpec);
   }
+}
+
+function deriveTransitionPriorities(spec) {
+  const next = clone(spec);
+  const groups = groupOutgoingTransitions(next);
+
+  Object.values(groups).forEach((transitions) => {
+    transitions.forEach((transition, index) => {
+      transition.priority = (transitions.length - index) * 10;
+    });
+  });
+
+  return next;
+}
+
+function getUnconnectedTransitions(spec) {
+  return spec.transitions.filter((transition) => !transition.to);
+}
+
+function buildIncompleteOutput(spec, unconnectedTransitions) {
+  const lines = unconnectedTransitions.map((transition) => {
+    const from = transition.from === '*' ? 'Any State' : transition.from;
+    return `- ${transition.id}: from ${from}, condition: ${transition.condition || '未填写'}`;
+  }).join('\n');
+
+  return `# 规格未完成
+
+以下转换还没有拖线连接到目标状态，因此暂不生成可交付 Prompt/JSON。
+
+${lines}
+
+请从这些转换标签右侧拖线到目标状态卡片最右侧的 TO 接入区。`;
 }
 
 function buildPrompt(spec) {
@@ -1488,7 +1538,9 @@ function NodeFieldImmediate({ label, value, onChange, textarea = false, rows = 2
 function TransitionTag({ transition, stateOptions, onUpdate, onDelete }) {
   const [expanded, setExpanded] = useState(false);
   const targetState = stateOptions.find((state) => state.id === transition.to);
-  const targetLabel = targetState?.name?.trim() ? `${transition.to} · ${targetState.name.trim()}` : transition.to;
+  const targetLabel = transition.to
+    ? targetState?.name?.trim() ? `${transition.to} · ${targetState.name.trim()}` : transition.to
+    : '未连接 TO';
 
   return (
     <article className={`transition-tag ${expanded ? 'expanded' : ''}`}>
@@ -1512,17 +1564,8 @@ function TransitionTag({ transition, stateOptions, onUpdate, onDelete }) {
       </div>
       {expanded && (
         <div className="transition-editor nodrag nowheel">
-          <label className="node-field">
-            <span>目标状态</span>
-            <select value={transition.to} onChange={(event) => onUpdate?.(transition.id, { to: event.target.value })}>
-              {stateOptions.map((state) => (
-                <option key={state.id} value={state.id}>{state.name} ({state.id})</option>
-              ))}
-            </select>
-          </label>
           <NodeField label="触发条件" textarea rows={3} value={transition.condition} onChange={(value) => onUpdate?.(transition.id, { condition: value })} />
           <NodeField label="Required Data" value={(transition.requiredData || []).join(', ')} onChange={(value) => onUpdate?.(transition.id, { requiredData: splitCsv(value) })} />
-          <NodeField label="Priority" value={String(transition.priority ?? 0)} onChange={(value) => onUpdate?.(transition.id, { priority: Number(value || 0) })} />
           <NodeField label="Codex Notes" textarea rows={2} value={transition.codexNotes || ''} onChange={(value) => onUpdate?.(transition.id, { codexNotes: value })} />
         </div>
       )}
@@ -1539,17 +1582,6 @@ function StateNode({ data, selected }) {
 
   return (
     <div className={`state-node ${selected ? 'selected' : ''}`}>
-      {Array.from({ length: inPortCount }).map((_, index) => (
-        <Handle
-          key={`in-${index}`}
-          id={`in-${index}`}
-          className="flow-handle in"
-          type="target"
-          position={Position.Left}
-          style={buildHandleStyle(index, inPortCount)}
-        />
-      ))}
-
       <section className="state-main">
         <header className="state-header">
           <div className={stateNote ? '' : 'id-only'}>
@@ -1604,6 +1636,26 @@ function StateNode({ data, selected }) {
             />
           )) : <p className="empty mini">暂无转换</p>}
         </div>
+      </section>
+
+      <section className="target-rail">
+        <span>TO</span>
+        <Handle
+          id="in-drop"
+          className="target-drop-zone"
+          type="target"
+          position={Position.Right}
+        />
+        {Array.from({ length: inPortCount }).map((_, index) => (
+          <Handle
+            key={`in-${index}`}
+            id={`in-${index}`}
+            className="flow-handle in target-port"
+            type="target"
+            position={Position.Right}
+            style={buildHandleStyle(index, inPortCount)}
+          />
+        ))}
       </section>
     </div>
   );
@@ -1829,14 +1881,15 @@ function specToEdges(spec, nodes = [], options = {}) {
     .map((node) => expandBounds(getNodeBounds(node), EDGE_CARD_AVOIDANCE_MARGIN))
     .filter(Boolean);
   const activeNodeSet = new Set(options.activeNodeIds || []);
+  const connectedTransitions = spec.transitions.filter((transition) => transition.to);
   const visibleTransitions = activeNodeSet.size
-    ? spec.transitions.filter((transition) => {
+    ? connectedTransitions.filter((transition) => {
       const source = transition.from === '*' ? anyNodeId : transition.from;
       return activeNodeSet.has(source) || activeNodeSet.has(transition.to);
     })
-    : spec.transitions;
+    : connectedTransitions;
   const outgoingGroups = groupOutgoingTransitions(spec);
-  const incomingGroups = groupIncomingTransitions(spec);
+  const incomingGroups = groupIncomingTransitions({ ...spec, transitions: connectedTransitions });
   const sourceOrderByTransition = new Map();
   const targetOrderByTransition = new Map();
 
@@ -2132,22 +2185,28 @@ function App() {
   const [selectedStateId, setSelectedStateId] = useState(spec.states[0]?.id || '');
   const [selectedTransitionId, setSelectedTransitionId] = useState('');
   const [outputMode, setOutputMode] = useState('prompt');
-  const [jsonDraft, setJsonDraft] = useState(() => JSON.stringify(loadSpec(), null, 2));
+  const [jsonDraft, setJsonDraft] = useState(() => JSON.stringify(deriveTransitionPriorities(loadSpec()), null, 2));
   const [flowInstance, setFlowInstance] = useState(null);
   const [contextMenu, setContextMenu] = useState(null);
   const [draggingNodeIds, setDraggingNodeIds] = useState([]);
   const [taskPanelOpen, setTaskPanelOpen] = useState(false);
   const [outputPanelOpen, setOutputPanelOpen] = useState(true);
 
-  const promptOutput = useMemo(() => buildPrompt(spec), [spec]);
-  const output = outputMode === 'json' ? jsonDraft : promptOutput;
+  const deliverableSpec = useMemo(() => deriveTransitionPriorities(spec), [spec]);
+  const unconnectedTransitions = useMemo(() => getUnconnectedTransitions(spec), [spec]);
+  const outputBlocked = unconnectedTransitions.length > 0;
+  const promptOutput = useMemo(
+    () => outputBlocked ? buildIncompleteOutput(spec, unconnectedTransitions) : buildPrompt(deliverableSpec),
+    [deliverableSpec, outputBlocked, spec, unconnectedTransitions],
+  );
+  const output = outputBlocked ? promptOutput : outputMode === 'json' ? jsonDraft : promptOutput;
   const panelsCollapsed = !taskPanelOpen && !outputPanelOpen;
 
   const commitSpec = useCallback((nextInput) => {
     const next = normalizeSpec(nextInput);
     localStorage.setItem(storageKey, JSON.stringify(next));
     setSpec(next);
-    setJsonDraft(JSON.stringify(next, null, 2));
+    setJsonDraft(JSON.stringify(deriveTransitionPriorities(next), null, 2));
   }, []);
 
   useEffect(() => {
@@ -2181,14 +2240,21 @@ function App() {
     nextSpec.states = nextSpec.states.map((state) => state.id === previousId ? nextState : state);
 
     if (patch.id && patch.id !== previousId) {
+      const nextId = normalizeStateId(patch.id);
+
+      if (!nextId) {
+        return;
+      }
+
+      nextState.id = nextId;
       nextSpec.transitions = nextSpec.transitions.map((transition) => ({
         ...transition,
-        from: transition.from === previousId ? patch.id : transition.from,
-        to: transition.to === previousId ? patch.id : transition.to,
+        from: transition.from === previousId ? nextId : transition.from,
+        to: transition.to === previousId ? nextId : transition.to,
       }));
-      nextSpec.ui.statePositions[patch.id] = nextSpec.ui.statePositions[previousId];
+      nextSpec.ui.statePositions[nextId] = nextSpec.ui.statePositions[previousId];
       delete nextSpec.ui.statePositions[previousId];
-      setSelectedStateId(patch.id);
+      setSelectedStateId(nextId);
     }
 
     commitSpec(nextSpec);
@@ -2234,7 +2300,7 @@ function App() {
         });
         localStorage.setItem(storageKey, JSON.stringify(nextSpec));
         setSpec(nextSpec);
-        setJsonDraft(JSON.stringify(nextSpec, null, 2));
+        setJsonDraft(JSON.stringify(deriveTransitionPriorities(nextSpec), null, 2));
       }
 
       return nextNodes;
@@ -2247,6 +2313,23 @@ function App() {
 
   const onConnect = useCallback((connection) => {
     if (!connection.source || !connection.target) {
+      return;
+    }
+
+    const transitionId = connection.sourceHandle?.startsWith('out-')
+      ? connection.sourceHandle.slice(4)
+      : '';
+
+    if (transitionId && spec.transitions.some((transition) => transition.id === transitionId)) {
+      commitSpec({
+        ...spec,
+        transitions: spec.transitions.map((transition) => (
+          transition.id === transitionId
+            ? { ...transition, to: connection.target }
+            : transition
+        )),
+      });
+      setSelectedTransitionId(transitionId);
       return;
     }
 
@@ -2280,7 +2363,7 @@ function App() {
       requiredData: [],
       codexNotes: '',
     });
-    nextSpec.ui.statePositions[id] = position || { x: 80 * NODE_SCALE + (index % 3) * 560 * NODE_SCALE, y: 80 * NODE_SCALE + Math.floor(index / 3) * 300 * NODE_SCALE };
+    nextSpec.ui.statePositions[id] = position || { x: 104 * NODE_SCALE + (index % 3) * 728 * NODE_SCALE, y: 80 * NODE_SCALE + Math.floor(index / 3) * 300 * NODE_SCALE };
     setSelectedStateId(id);
     setSelectedTransitionId('');
     commitSpec(nextSpec);
@@ -2291,16 +2374,15 @@ function App() {
   }, [createState]);
 
   const createTransition = useCallback((fromOverride) => {
-    if (spec.states.length < 2) {
+    if (!spec.states.length) {
       return;
     }
 
     const from = fromOverride || selectedStateId || spec.states[0].id;
-    const to = spec.states.find((state) => state.id !== from)?.id || spec.states[0].id;
     const transition = {
-      id: `${from}_to_${to}_${Date.now().toString(36)}`,
+      id: `${from}_to_unconnected_${Date.now().toString(36)}`,
       from,
-      to,
+      to: '',
       condition: '填写自然语言触发条件。',
       requiredData: [],
       priority: 10,
@@ -2404,7 +2486,7 @@ function App() {
     const columns = Math.max(2, Math.ceil(Math.sqrt(spec.states.length)));
     nextSpec.states.forEach((state, index) => {
       nextSpec.ui.statePositions[state.id] = {
-        x: 80 * NODE_SCALE + (index % columns) * 560 * NODE_SCALE,
+        x: 104 * NODE_SCALE + (index % columns) * 728 * NODE_SCALE,
         y: 80 * NODE_SCALE + Math.floor(index / columns) * 320 * NODE_SCALE,
       };
     });
@@ -2610,14 +2692,14 @@ function App() {
                     }}><FileJson size={15} />JSON</button>
                   </div>
                   <div className="icon-row">
-                    <button type="button" title="复制" onClick={copyOutput}><Copy size={16} /></button>
-                    <button type="button" title="下载" onClick={() => download(outputMode === 'json' ? `${spec.task.targetObject}-spec.json` : `${spec.task.targetObject}-codex-prompt.md`, output, outputMode === 'json' ? 'application/json' : 'text/markdown')}><Download size={16} /></button>
+                    <button type="button" title="复制" disabled={outputBlocked} onClick={copyOutput}><Copy size={16} /></button>
+                    <button type="button" title="下载" disabled={outputBlocked} onClick={() => download(outputMode === 'json' ? `${spec.task.targetObject}-spec.json` : `${spec.task.targetObject}-codex-prompt.md`, output, outputMode === 'json' ? 'application/json' : 'text/markdown')}><Download size={16} /></button>
                   </div>
                 </div>
                 {outputPanelOpen && (
                   <>
-                    <textarea className="output" value={output} readOnly={outputMode !== 'json'} onChange={(event) => setJsonDraft(event.target.value)} spellCheck="false" />
-                    <button className="apply-json" type="button" disabled={outputMode !== 'json'} onClick={applyJson}>从 JSON 应用</button>
+                    <textarea className="output" value={output} readOnly={outputBlocked || outputMode !== 'json'} onChange={(event) => setJsonDraft(event.target.value)} spellCheck="false" />
+                    <button className="apply-json" type="button" disabled={outputBlocked || outputMode !== 'json'} onClick={applyJson}>从 JSON 应用</button>
                   </>
                 )}
               </section>

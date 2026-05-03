@@ -214,10 +214,10 @@ textarea {
 }
 
 .state-node {
-  width: 1440px;
+  width: 1872px;
   height: 900px;
   display: grid;
-  grid-template-columns: 60% 40%;
+  grid-template-columns: 55% 40% 5%;
 }
 
 .state-node.selected,
@@ -350,9 +350,31 @@ textarea {
   min-width: 0;
   min-height: 0;
   padding: 30px;
-  border-radius: 0 24px 24px 0;
+  border-right: 3px solid var(--line);
+  border-radius: 0;
   background: #f8faf5;
   overflow: auto;
+}
+
+.target-rail {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 0 24px 24px 0;
+  background:
+    linear-gradient(180deg, rgba(0, 108, 103, 0.12), rgba(0, 108, 103, 0.03)),
+    #edf6f3;
+}
+
+.target-rail span {
+  color: var(--accent);
+  font-family: Menlo, Consolas, monospace;
+  font-size: 30px;
+  font-weight: 900;
+  letter-spacing: 0.18em;
+  writing-mode: vertical-rl;
 }
 
 .rail-header {
@@ -464,6 +486,24 @@ textarea {
 
 .flow-handle.out {
   right: -18px;
+}
+
+.flow-handle.in.target-port {
+  left: auto;
+  right: -18px;
+}
+
+.target-drop-zone {
+  top: 0 !important;
+  right: 0 !important;
+  left: auto !important;
+  z-index: 2;
+  width: 100% !important;
+  height: 100% !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  transform: none !important;
 }
 
 .any-node .flow-handle {
