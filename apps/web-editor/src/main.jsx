@@ -2725,7 +2725,7 @@ function App() {
     const nextViewport = {
       x: Math.round(viewport.x),
       y: Math.round(viewport.y),
-      zoom: Math.round(viewport.zoom * 20) / 20,
+      zoom: Math.round(viewport.zoom * 100) / 100,
     };
 
     if (
