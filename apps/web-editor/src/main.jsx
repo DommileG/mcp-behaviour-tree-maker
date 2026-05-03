@@ -18,19 +18,20 @@ import './styles.css';
 
 const storageKey = 'unity-ai-prompt-graph:react-v1';
 const anyNodeId = '__any__';
-const EDGE_BORDER_RADIUS = 48;
-const EDGE_OFFSET = 36;
-const EDGE_LANE_DISTANCE = 14;
+const NODE_SCALE = 3;
+const EDGE_BORDER_RADIUS = 48 * NODE_SCALE;
+const EDGE_OFFSET = 36 * NODE_SCALE;
+const EDGE_LANE_DISTANCE = 14 * NODE_SCALE;
 const EDGE_MAX_LANES = 40;
-const EDGE_NODE_CLEARANCE = 52;
-const EDGE_CARD_AVOIDANCE_MARGIN = 8;
-const EDGE_CARD_ROUTE_MARGIN = 10;
+const EDGE_NODE_CLEARANCE = 52 * NODE_SCALE;
+const EDGE_CARD_AVOIDANCE_MARGIN = 8 * NODE_SCALE;
+const EDGE_CARD_ROUTE_MARGIN = 10 * NODE_SCALE;
 const EDGE_DIRECT_ROUTE_LIMIT = EDGE_NODE_CLEARANCE * 2;
-const STATE_NODE_WIDTH = 480;
-const ANY_NODE_WIDTH = 260;
-const NODE_PORT_HEIGHT = 300;
-const TRANSITION_HANDLE_START_Y = 68;
-const TRANSITION_HANDLE_STEP_Y = 64;
+const STATE_NODE_WIDTH = 480 * NODE_SCALE;
+const ANY_NODE_WIDTH = 260 * NODE_SCALE;
+const NODE_PORT_HEIGHT = 300 * NODE_SCALE;
+const TRANSITION_HANDLE_START_Y = 68 * NODE_SCALE;
+const TRANSITION_HANDLE_STEP_Y = 64 * NODE_SCALE;
 const EDGE_COLLISION_EPSILON = 0.1;
 const CROSSING_COLOR_HUE = 177;
 const CROSSING_COLOR_SATURATION = 56;
@@ -176,13 +177,14 @@ const defaultSpec = {
     },
   ],
   ui: {
+    nodeScale: NODE_SCALE,
     statePositions: {
-      [anyNodeId]: { x: -220, y: 370 },
-      idle: { x: 40, y: 52 },
-      patrol: { x: 40, y: 360 },
-      chase: { x: 600, y: 200 },
-      attack: { x: 1160, y: 200 },
-      dead: { x: 1160, y: 520 },
+      [anyNodeId]: { x: -220 * NODE_SCALE, y: 370 * NODE_SCALE },
+      idle: { x: 40 * NODE_SCALE, y: 52 * NODE_SCALE },
+      patrol: { x: 40 * NODE_SCALE, y: 360 * NODE_SCALE },
+      chase: { x: 600 * NODE_SCALE, y: 200 * NODE_SCALE },
+      attack: { x: 1160 * NODE_SCALE, y: 200 * NODE_SCALE },
+      dead: { x: 1160 * NODE_SCALE, y: 520 * NODE_SCALE },
     },
   },
 };
@@ -1279,16 +1281,28 @@ function normalizeSpec(input) {
   spec.transitions ||= [];
   spec.ui ||= {};
   spec.ui.statePositions ||= {};
+  const savedNodeScale = Number(spec.ui.nodeScale || 1);
+
+  if (savedNodeScale !== NODE_SCALE) {
+    const positionScale = NODE_SCALE / savedNodeScale;
+    Object.entries(spec.ui.statePositions).forEach(([id, position]) => {
+      spec.ui.statePositions[id] = {
+        x: position.x * positionScale,
+        y: position.y * positionScale,
+      };
+    });
+    spec.ui.nodeScale = NODE_SCALE;
+  }
 
   spec.states.forEach((state, index) => {
     spec.ui.statePositions[state.id] ||= {
-      x: 40 + (index % 3) * 560,
-      y: 52 + Math.floor(index / 3) * 320,
+      x: 40 * NODE_SCALE + (index % 3) * 560 * NODE_SCALE,
+      y: 52 * NODE_SCALE + Math.floor(index / 3) * 320 * NODE_SCALE,
     };
   });
 
   if (spec.transitions.some((transition) => transition.from === '*')) {
-    spec.ui.statePositions[anyNodeId] ||= { x: -220, y: 370 };
+    spec.ui.statePositions[anyNodeId] ||= { x: -220 * NODE_SCALE, y: 370 * NODE_SCALE };
   }
 
   return spec;
@@ -1787,7 +1801,7 @@ function specToNodes(spec, handlers = {}) {
     nodes.push({
       id: anyNodeId,
       type: 'any',
-      position: spec.ui.statePositions[anyNodeId] || { x: -220, y: 370 },
+      position: spec.ui.statePositions[anyNodeId] || { x: -220 * NODE_SCALE, y: 370 * NODE_SCALE },
       data: {
         stateOptions,
         outgoingTransitions: outgoingGroups[anyNodeId] || [],
@@ -2266,7 +2280,7 @@ function App() {
       requiredData: [],
       codexNotes: '',
     });
-    nextSpec.ui.statePositions[id] = position || { x: 80 + (index % 3) * 560, y: 80 + Math.floor(index / 3) * 300 };
+    nextSpec.ui.statePositions[id] = position || { x: 80 * NODE_SCALE + (index % 3) * 560 * NODE_SCALE, y: 80 * NODE_SCALE + Math.floor(index / 3) * 300 * NODE_SCALE };
     setSelectedStateId(id);
     setSelectedTransitionId('');
     commitSpec(nextSpec);
@@ -2390,12 +2404,12 @@ function App() {
     const columns = Math.max(2, Math.ceil(Math.sqrt(spec.states.length)));
     nextSpec.states.forEach((state, index) => {
       nextSpec.ui.statePositions[state.id] = {
-        x: 80 + (index % columns) * 560,
-        y: 80 + Math.floor(index / columns) * 320,
+        x: 80 * NODE_SCALE + (index % columns) * 560 * NODE_SCALE,
+        y: 80 * NODE_SCALE + Math.floor(index / columns) * 320 * NODE_SCALE,
       };
     });
     if (nextSpec.transitions.some((transition) => transition.from === '*')) {
-      nextSpec.ui.statePositions[anyNodeId] = { x: -220, y: 340 };
+      nextSpec.ui.statePositions[anyNodeId] = { x: -220 * NODE_SCALE, y: 340 * NODE_SCALE };
     }
     commitSpec(nextSpec);
   }, [commitSpec, spec]);

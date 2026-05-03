@@ -205,17 +205,17 @@ textarea {
 .state-node,
 .any-node {
   position: relative;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: 3px solid var(--line);
+  border-radius: 24px;
   background: #fff;
-  box-shadow: 0 12px 28px rgba(24, 34, 31, 0.14);
+  box-shadow: 0 36px 84px rgba(24, 34, 31, 0.14);
   overflow: visible;
   transform: translateZ(0);
 }
 
 .state-node {
-  width: 480px;
-  height: 300px;
+  width: 1440px;
+  height: 900px;
   display: grid;
   grid-template-columns: 60% 40%;
 }
@@ -230,29 +230,29 @@ textarea {
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  border-right: 1px solid var(--line);
-  border-radius: 8px 0 0 8px;
+  border-right: 3px solid var(--line);
+  border-radius: 24px 0 0 24px;
 }
 
 .state-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--line);
+  gap: 30px;
+  padding: 30px 36px;
+  border-bottom: 3px solid var(--line);
   background: var(--panel-2);
 }
 
 .state-header div {
   min-width: 0;
   display: grid;
-  gap: 2px;
+  gap: 6px;
 }
 
 .state-header div.id-only span {
   color: var(--ink);
-  font-size: 16px;
+  font-size: 48px;
   font-weight: 800;
 }
 
@@ -260,13 +260,13 @@ textarea {
 .any-node span {
   color: var(--accent);
   font-family: Menlo, Consolas, monospace;
-  font-size: 11px;
+  font-size: 33px;
 }
 
 .state-header strong {
   min-width: 0;
   overflow: hidden;
-  font-size: 13px;
+  font-size: 39px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -274,75 +274,83 @@ textarea {
 .state-node p,
 .any-node p {
   margin: 0;
-  padding: 10px 12px 4px;
+  padding: 30px 36px 12px;
   color: var(--ink);
-  font-size: 13px;
+  font-size: 39px;
   line-height: 1.45;
 }
 
 .state-node dl {
   margin: 0;
-  padding: 4px 12px 12px;
+  padding: 12px 36px 36px;
 }
 
 .state-node dt {
-  margin-top: 8px;
+  margin-top: 24px;
   color: var(--muted);
-  font-size: 8.8px;
+  font-size: 26.4px;
   text-transform: uppercase;
 }
 
 .state-node dd {
-  margin: 2px 0 0;
+  margin: 6px 0 0;
   color: var(--ink);
-  font-size: 9.6px;
+  font-size: 28.8px;
   line-height: 1.4;
 }
 
 .node-toggle,
 .tag-delete,
 .rail-header button {
-  width: 28px;
-  min-height: 28px;
+  width: 84px;
+  min-height: 84px;
+  border-width: 3px;
   padding: 0;
-  border-radius: 6px;
+  border-radius: 18px;
+}
+
+.state-node svg,
+.any-node svg {
+  width: 45px;
+  height: 45px;
 }
 
 .state-editor,
 .transition-editor {
   display: grid;
-  gap: 8px;
-  margin: 0 10px 10px;
-  padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  gap: 24px;
+  margin: 0 30px 30px;
+  padding: 30px;
+  border: 3px solid var(--line);
+  border-radius: 24px;
   background: #f8faf5;
   overflow: auto;
 }
 
 .node-field {
   display: grid;
-  gap: 4px;
+  gap: 12px;
 }
 
 .node-field span {
   color: var(--muted);
-  font-size: 8.8px;
+  font-size: 26.4px;
 }
 
 .node-field input,
 .node-field select,
 .node-field textarea {
-  border-radius: 6px;
-  padding: 7px 8px;
-  font-size: 9.6px;
+  border-width: 3px;
+  border-radius: 18px;
+  padding: 21px 24px;
+  font-size: 28.8px;
 }
 
 .transition-rail {
   min-width: 0;
   min-height: 0;
-  padding: 10px;
-  border-radius: 0 8px 8px 0;
+  padding: 30px;
+  border-radius: 0 24px 24px 0;
   background: #f8faf5;
   overflow: auto;
 }
@@ -351,13 +359,13 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
+  gap: 24px;
+  margin-bottom: 24px;
 }
 
 .rail-header span {
   color: var(--muted);
-  font-size: 8.8px;
+  font-size: 26.4px;
   font-weight: 800;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -365,36 +373,36 @@ textarea {
 
 .transition-list {
   display: grid;
-  gap: 8px;
+  gap: 24px;
 }
 
 .transition-tag {
   position: relative;
-  border: 1px solid #cfdad0;
-  border-radius: 8px;
+  border: 3px solid #cfdad0;
+  border-radius: 24px;
   background: #fff;
-  box-shadow: 0 8px 18px rgba(24, 34, 31, 0.08);
+  box-shadow: 0 24px 54px rgba(24, 34, 31, 0.08);
 }
 
 .transition-tag-summary {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) 28px;
+  grid-template-columns: 84px minmax(0, 1fr) 84px;
   align-items: center;
-  gap: 6px;
-  min-height: 52px;
-  padding: 7px 8px;
+  gap: 18px;
+  min-height: 156px;
+  padding: 21px 24px;
 }
 
 .transition-tag-text {
   min-width: 0;
   display: grid;
-  gap: 2px;
+  gap: 6px;
 }
 
 .transition-tag-text strong {
   overflow: hidden;
   color: var(--accent);
-  font-size: 9.6px;
+  font-size: 28.8px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -403,59 +411,59 @@ textarea {
   display: -webkit-box;
   overflow: hidden;
   color: var(--ink);
-  font: 8.8px/1.35 "Avenir Next", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font: 26.4px/1.35 "Avenir Next", "PingFang SC", "Microsoft YaHei", sans-serif;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
 
 .transition-editor {
-  max-height: 300px;
-  margin: 0 8px 8px;
+  max-height: 900px;
+  margin: 0 24px 24px;
 }
 
 .transition-port {
-  top: 26px !important;
-  right: -6px !important;
+  top: 78px !important;
+  right: -18px !important;
 }
 
 .mini {
-  padding: 8px 0;
-  font-size: 9.6px;
+  padding: 24px 0;
+  font-size: 28.8px;
 }
 
 .any-node {
-  width: 260px;
+  width: 780px;
   border-color: rgba(194, 87, 63, 0.55);
   background: #fff6f1;
 }
 
 .any-copy {
-  padding: 12px 12px 4px;
+  padding: 36px 36px 12px;
 }
 
 .any-node strong {
   display: block;
-  margin-top: 4px;
+  margin-top: 12px;
 }
 
 .global-list {
-  padding: 8px 10px 10px;
+  padding: 24px 30px 30px;
 }
 
 .flow-handle {
-  width: 11px;
-  height: 11px;
-  border: 2px solid #fff;
+  width: 33px;
+  height: 33px;
+  border: 6px solid #fff;
   background: var(--accent);
   margin: 0;
 }
 
 .flow-handle.in {
-  left: -6px;
+  left: -18px;
 }
 
 .flow-handle.out {
-  right: -6px;
+  right: -18px;
 }
 
 .any-node .flow-handle {
@@ -464,12 +472,12 @@ textarea {
 
 .react-flow__edge-path {
   stroke: var(--accent);
-  stroke-width: 2.2;
+  stroke-width: 6.6;
 }
 
 .react-flow__edge.global-edge .react-flow__edge-path {
   stroke: var(--accent-2);
-  stroke-dasharray: 7 5;
+  stroke-dasharray: 21 15;
 }
 
 .react-flow__edge-textbg {
@@ -478,7 +486,7 @@ textarea {
 
 .react-flow__edge-text {
   fill: var(--muted);
-  font-size: 11px;
+  font-size: 33px;
 }
 
 .right-pane {
