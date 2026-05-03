@@ -1514,7 +1514,7 @@ function NodeField({ label, value, onChange, textarea = false, rows = 2 }) {
   const props = useBufferedInputValue(value, onChange);
 
   return (
-    <label className="node-field nodrag nowheel">
+    <label className="node-field nodrag">
       <span>{label}</span>
       {textarea ? <textarea rows={rows} {...props} /> : <input {...props} />}
     </label>
@@ -1528,7 +1528,7 @@ function NodeFieldImmediate({ label, value, onChange, textarea = false, rows = 2
   };
 
   return (
-    <label className="node-field nodrag nowheel">
+    <label className="node-field nodrag">
       <span>{label}</span>
       {textarea ? <textarea rows={rows} {...props} /> : <input {...props} />}
     </label>
@@ -1627,7 +1627,7 @@ function TransitionTag({ transition, stateOptions, onUpdate, onDelete, onDragSta
         </button>
       </div>
       {expanded && (
-        <div className="transition-editor nodrag nowheel">
+        <div className="transition-editor nodrag">
           <NodeField label="触发条件" textarea rows={3} value={transition.condition} onChange={(value) => onUpdate?.(transition.id, { condition: value })} />
           <NodeField label="Required Data" value={(transition.requiredData || []).join(', ')} onChange={(value) => onUpdate?.(transition.id, { requiredData: splitCsv(value) })} />
           <NodeField label="Codex Notes" textarea rows={2} value={transition.codexNotes || ''} onChange={(value) => onUpdate?.(transition.id, { codexNotes: value })} />
@@ -1777,7 +1777,7 @@ function StateNode({ data, selected }) {
           <dd>{state.requiredData?.join(', ') || '无'}</dd>
         </dl>
         {expanded && (
-          <div className="state-editor nodrag nowheel">
+          <div className="state-editor nodrag">
             <NodeField label="ID（英文）" value={state.id} onChange={(value) => {
               const nextId = normalizeStateId(value);
               if (nextId) {
@@ -1795,7 +1795,7 @@ function StateNode({ data, selected }) {
         )}
       </section>
 
-      <section className="transition-rail nodrag nowheel">
+      <section className="transition-rail nodrag">
         <div className="rail-header">
           <span>转换出去</span>
           <button type="button" title="添加转换" onClick={() => data.onCreateTransition?.(state.id)}>
@@ -1826,7 +1826,7 @@ function AnyNode({ selected, data }) {
         <p>全局转换源</p>
       </div>
       <TransitionList
-        className="global-list nodrag nowheel"
+        className="global-list nodrag"
         transitions={outgoingTransitions}
         stateOptions={data.stateOptions || []}
         onUpdate={data.onUpdateTransition}
