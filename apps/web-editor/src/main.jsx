@@ -2531,6 +2531,7 @@ function App() {
   const [draggingNodeIds, setDraggingNodeIds] = useState([]);
   const [taskPanelOpen, setTaskPanelOpen] = useState(false);
   const [contactsPanelOpen, setContactsPanelOpen] = useState(false);
+  const [expandedContactId, setExpandedContactId] = useState('');
   const [outputPanelOpen, setOutputPanelOpen] = useState(true);
 
   const deliverableSpec = useMemo(() => deriveTransitionPriorities(spec), [spec]);
@@ -2586,6 +2587,7 @@ function App() {
       ],
     });
     setContactsPanelOpen(true);
+    setExpandedContactId('');
   }, [commitSpec, spec]);
 
   const updateContact = useCallback((contactId, patch) => {
@@ -2616,6 +2618,7 @@ function App() {
     ));
 
     if (nextId !== contactId) {
+      setExpandedContactId((current) => current === contactId ? nextId : current);
       nextSpec.transitions = nextSpec.transitions.map((transition) => ({
         ...transition,
         requiredContacts: (transition.requiredContacts || []).map((id) => id === contactId ? nextId : id),
@@ -2635,6 +2638,7 @@ function App() {
       })),
     };
     commitSpec(nextSpec);
+    setExpandedContactId((current) => current === contactId ? '' : current);
   }, [commitSpec, spec]);
 
   const updateStateById = useCallback((stateId, patch) => {
@@ -3170,24 +3174,36 @@ function App() {
                         {items.length ? items.map((contact) => (
                           <article className="contact-card" key={contact.id}>
                             <div className="contact-card-header">
-                              <strong>{contact.id}</strong>
+                              <div className="contact-card-title">
+                                <strong>{contact.id}</strong>
+                                {contact.name && <em>{contact.name}</em>}
+                              </div>
                               <span className={`contact-badge ${contact.group === 'internal' ? 'internal' : 'external'}`}>
                                 {contact.group === 'internal' ? '内部触点' : '外部触点'}
                               </span>
-                              <button className="danger-lite" type="button" onClick={() => deleteContact(contact.id)}><Trash2 size={14} /></button>
+                              <div className="contact-card-actions">
+                                <button className="contact-edit-button" type="button" onClick={() => setExpandedContactId((current) => current === contact.id ? '' : contact.id)}>
+                                  {expandedContactId === contact.id ? '收起' : '编辑'}
+                                </button>
+                                <button className="danger-lite" type="button" onClick={() => deleteContact(contact.id)}><Trash2 size={14} /></button>
+                              </div>
                             </div>
-                            <Field label="触点 ID（英文）" value={contact.id} onChange={(value) => updateContact(contact.id, { id: value })} />
-                            <Field label="ID备注" value={contact.name || ''} onChange={(value) => updateContact(contact.id, { name: value })} />
-                            <label className="field">
-                              <span>触点类型</span>
-                              <select value={contact.group === 'internal' ? 'internal' : 'external'} onChange={(event) => updateContact(contact.id, { group: event.target.value })}>
-                                <option value="external">外部触点</option>
-                                <option value="internal">内部触点</option>
-                              </select>
-                            </label>
-                            <Field label="读取说明" textarea rows={3} value={contact.description || ''} onChange={(value) => updateContact(contact.id, { description: value })} />
-                            <Field label="返回值说明" textarea rows={2} value={contact.returnValue || ''} onChange={(value) => updateContact(contact.id, { returnValue: value })} />
-                            <Field label="建议接口名" value={contact.suggestedInterface || ''} onChange={(value) => updateContact(contact.id, { suggestedInterface: value })} />
+                            {expandedContactId === contact.id && (
+                              <div className="contact-card-editor">
+                                <Field label="触点 ID（英文）" value={contact.id} onChange={(value) => updateContact(contact.id, { id: value })} />
+                                <Field label="ID备注" value={contact.name || ''} onChange={(value) => updateContact(contact.id, { name: value })} />
+                                <label className="field">
+                                  <span>触点类型</span>
+                                  <select value={contact.group === 'internal' ? 'internal' : 'external'} onChange={(event) => updateContact(contact.id, { group: event.target.value })}>
+                                    <option value="external">外部触点</option>
+                                    <option value="internal">内部触点</option>
+                                  </select>
+                                </label>
+                                <Field label="读取说明" textarea rows={3} value={contact.description || ''} onChange={(value) => updateContact(contact.id, { description: value })} />
+                                <Field label="返回值说明" textarea rows={2} value={contact.returnValue || ''} onChange={(value) => updateContact(contact.id, { returnValue: value })} />
+                                <Field label="建议接口名" value={contact.suggestedInterface || ''} onChange={(value) => updateContact(contact.id, { suggestedInterface: value })} />
+                              </div>
+                            )}
                           </article>
                         )) : <p className="empty mini">暂无{title}</p>}
                       </section>

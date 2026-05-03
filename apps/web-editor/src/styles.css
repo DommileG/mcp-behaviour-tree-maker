@@ -965,6 +965,56 @@ textarea {
   color: #8a5d22;
 }
 
+.contact-card-title {
+  align-items: baseline;
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+
+.contact-card-title strong,
+.contact-card-title em {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contact-card-title em {
+  color: var(--muted);
+  font-size: 21px;
+  font-style: normal;
+  font-weight: 850;
+}
+
+.contact-card-actions {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.contact-edit-button {
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(28, 74, 70, 0.18);
+  border-radius: 999px;
+  color: var(--ink);
+  cursor: pointer;
+  font-size: 20px;
+  font-weight: 900;
+  padding: 6px 12px;
+}
+
+.contact-edit-button:hover {
+  background: rgba(232, 244, 239, 0.95);
+  border-color: rgba(35, 96, 91, 0.34);
+}
+
+.contact-card-editor {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+
 .field select {
   background: rgba(255, 255, 255, 0.84);
   border: 1px solid rgba(28, 74, 70, 0.18);
