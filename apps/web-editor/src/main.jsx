@@ -2443,20 +2443,24 @@ function App() {
       const positionChanges = changes.filter((change) => change.type === 'position' && change.position && !change.dragging);
 
       if (positionChanges.length) {
-        const nextSpec = clone(spec);
-        nextSpec.ui ||= {};
-        nextSpec.ui.statePositions ||= {};
-        positionChanges.forEach((change) => {
-          nextSpec.ui.statePositions[change.id] = change.position;
+        setSpec((currentSpec) => {
+          const nextSpec = clone(currentSpec);
+          nextSpec.ui ||= {};
+          nextSpec.ui.statePositions ||= {};
+          positionChanges.forEach((change) => {
+            if (change.id === anyNodeId || nextSpec.states.some((state) => state.id === change.id)) {
+              nextSpec.ui.statePositions[change.id] = change.position;
+            }
+          });
+          localStorage.setItem(storageKey, JSON.stringify(nextSpec));
+          setJsonDraft(JSON.stringify(deriveTransitionPriorities(nextSpec), null, 2));
+          return nextSpec;
         });
-        localStorage.setItem(storageKey, JSON.stringify(nextSpec));
-        setSpec(nextSpec);
-        setJsonDraft(JSON.stringify(deriveTransitionPriorities(nextSpec), null, 2));
       }
 
       return nextNodes;
     });
-  }, [spec]);
+  }, []);
 
   const onEdgesChange = useCallback((changes) => {
     setEdges((current) => applyEdgeChanges(changes, current));
