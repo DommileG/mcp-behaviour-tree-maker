@@ -12,7 +12,7 @@ import {
   applyEdgeChanges,
   applyNodeChanges,
 } from '@xyflow/react';
-import { ChevronDown, ChevronRight, Copy, Download, FileJson, LayoutGrid, Plus, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Copy, Download, FileJson, GripVertical, LayoutGrid, Plus, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
 import '@xyflow/react/dist/style.css';
 import './styles.css';
 
@@ -1535,15 +1535,42 @@ function NodeFieldImmediate({ label, value, onChange, textarea = false, rows = 2
   );
 }
 
-function TransitionTag({ transition, stateOptions, onUpdate, onDelete }) {
+function TransitionTag({ transition, stateOptions, onUpdate, onDelete, onReorder }) {
   const [expanded, setExpanded] = useState(false);
   const targetState = stateOptions.find((state) => state.id === transition.to);
   const targetLabel = transition.to
     ? targetState?.name?.trim() ? `${transition.to} · ${targetState.name.trim()}` : transition.to
     : '未连接 TO';
+  const handleDragStart = useCallback((event) => {
+    event.stopPropagation();
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('application/x-transition-id', transition.id);
+    event.dataTransfer.setData('text/plain', transition.id);
+  }, [transition.id]);
+  const handleDragOver = useCallback((event) => {
+    const draggedId = Array.from(event.dataTransfer.types).includes('application/x-transition-id');
+
+    if (draggedId) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+    }
+  }, []);
+  const handleDrop = useCallback((event) => {
+    const draggedId = event.dataTransfer.getData('application/x-transition-id');
+
+    if (!draggedId || draggedId === transition.id) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const placement = event.clientY > rect.top + rect.height / 2 ? 'after' : 'before';
+    onReorder?.(draggedId, transition.id, placement);
+  }, [onReorder, transition.id]);
 
   return (
-    <article className={`transition-tag ${expanded ? 'expanded' : ''}`}>
+    <article className={`transition-tag ${expanded ? 'expanded' : ''}`} onDragOver={handleDragOver} onDrop={handleDrop}>
       <Handle
         id={`out-${transition.id}`}
         className="flow-handle out transition-port"
@@ -1551,6 +1578,16 @@ function TransitionTag({ transition, stateOptions, onUpdate, onDelete }) {
         position={Position.Right}
       />
       <div className="transition-tag-summary nodrag">
+        <button
+          className="drag-grip"
+          type="button"
+          draggable
+          title="拖动排序"
+          onDragStart={handleDragStart}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <GripVertical size={15} />
+        </button>
         <button className="node-toggle" type="button" onClick={() => setExpanded((value) => !value)} title={expanded ? '收起转换编辑' : '展开转换编辑'}>
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         </button>
@@ -1653,6 +1690,7 @@ function StateNode({ data, selected }) {
               stateOptions={data.stateOptions || []}
               onUpdate={data.onUpdateTransition}
               onDelete={data.onDeleteTransition}
+              onReorder={data.onReorderTransition}
             />
           )) : <p className="empty mini">暂无转换</p>}
         </div>
@@ -1680,6 +1718,7 @@ function AnyNode({ selected, data }) {
             stateOptions={data.stateOptions || []}
             onUpdate={data.onUpdateTransition}
             onDelete={data.onDeleteTransition}
+            onReorder={data.onReorderTransition}
           />
         ))}
       </div>
@@ -2423,12 +2462,49 @@ function App() {
     commitSpec(nextSpec);
   }, [commitSpec, spec]);
 
+  const reorderTransition = useCallback((draggedId, targetId, placement) => {
+    const draggedTransition = spec.transitions.find((transition) => transition.id === draggedId);
+    const targetTransition = spec.transitions.find((transition) => transition.id === targetId);
+
+    if (!draggedTransition || !targetTransition || draggedTransition.from !== targetTransition.from) {
+      return;
+    }
+
+    const group = spec.transitions.filter((transition) => transition.from === draggedTransition.from);
+    const withoutDragged = group.filter((transition) => transition.id !== draggedId);
+    const targetIndex = withoutDragged.findIndex((transition) => transition.id === targetId);
+
+    if (targetIndex < 0) {
+      return;
+    }
+
+    const insertIndex = placement === 'after' ? targetIndex + 1 : targetIndex;
+    const reordered = [
+      ...withoutDragged.slice(0, insertIndex),
+      draggedTransition,
+      ...withoutDragged.slice(insertIndex),
+    ].map((transition, index, list) => ({
+      ...transition,
+      priority: (list.length - index) * 10,
+    }));
+    let groupCursor = 0;
+    const nextSpec = {
+      ...spec,
+      transitions: spec.transitions.map((transition) => (
+        transition.from === draggedTransition.from ? reordered[groupCursor++] : transition
+      )),
+    };
+
+    commitSpec(nextSpec);
+  }, [commitSpec, spec]);
+
   const nodeHandlers = useMemo(() => ({
     onUpdateState: updateStateById,
     onUpdateTransition: updateTransitionById,
     onDeleteTransition: deleteTransition,
     onCreateTransition: createTransition,
-  }), [createTransition, deleteTransition, updateStateById, updateTransitionById]);
+    onReorderTransition: reorderTransition,
+  }), [createTransition, deleteTransition, reorderTransition, updateStateById, updateTransitionById]);
 
   useEffect(() => {
     setNodes(specToNodes(spec, nodeHandlers));

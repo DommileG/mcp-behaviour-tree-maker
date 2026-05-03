@@ -408,11 +408,32 @@ textarea {
 
 .transition-tag-summary {
   display: grid;
-  grid-template-columns: 84px minmax(0, 1fr) 84px;
+  grid-template-columns: 72px 84px minmax(0, 1fr) 84px;
   align-items: center;
   gap: 18px;
   min-height: 156px;
   padding: 21px 24px;
+}
+
+.drag-grip {
+  width: 72px;
+  min-height: 84px;
+  padding: 0;
+  border: 3px dashed transparent;
+  border-radius: 18px;
+  background: transparent;
+  color: var(--muted);
+  cursor: grab;
+}
+
+.drag-grip:active {
+  cursor: grabbing;
+}
+
+.drag-grip:hover {
+  border-color: var(--line);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .transition-tag-text {
