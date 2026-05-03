@@ -404,10 +404,67 @@ textarea {
   border-radius: 24px;
   background: #fff;
   box-shadow: 0 24px 54px rgba(24, 34, 31, 0.08);
+  transition:
+    margin 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    opacity 140ms ease;
+  will-change: margin, transform;
 }
 
 .transition-tag.dragging {
   opacity: 0.45;
+  transform: scale(0.985);
+}
+
+.transition-drag-preview {
+  position: fixed;
+  top: -10000px;
+  left: -10000px;
+  z-index: 9999;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0.96;
+}
+
+.transition-drag-preview .react-flow__handle {
+  display: none;
+}
+
+.transition-tag.drop-before {
+  margin-top: 120px;
+  border-color: rgba(0, 108, 103, 0.52);
+  box-shadow: 0 28px 70px rgba(0, 108, 103, 0.16);
+  transform: translateY(18px);
+}
+
+.transition-tag.drop-after {
+  margin-bottom: 120px;
+  border-color: rgba(0, 108, 103, 0.52);
+  box-shadow: 0 28px 70px rgba(0, 108, 103, 0.16);
+  transform: translateY(-18px);
+}
+
+.transition-tag.drop-before::before,
+.transition-tag.drop-after::after {
+  position: absolute;
+  left: 36px;
+  right: 36px;
+  height: 9px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  content: "";
+  box-shadow: 0 0 32px rgba(0, 108, 103, 0.32);
+  pointer-events: none;
+}
+
+.transition-tag.drop-before::before {
+  top: -66px;
+}
+
+.transition-tag.drop-after::after {
+  bottom: -66px;
 }
 
 .transition-tag-summary {

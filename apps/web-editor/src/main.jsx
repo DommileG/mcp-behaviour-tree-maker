@@ -1538,42 +1538,79 @@ function NodeFieldImmediate({ label, value, onChange, textarea = false, rows = 2
 function TransitionTag({ transition, stateOptions, onUpdate, onDelete, onReorder }) {
   const [expanded, setExpanded] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [dropPlacement, setDropPlacement] = useState('');
   const tagRef = useRef(null);
+  const dragPreviewRef = useRef(null);
   const targetState = stateOptions.find((state) => state.id === transition.to);
   const targetLabel = transition.to
     ? targetState?.name?.trim() ? `${transition.to} · ${targetState.name.trim()}` : transition.to
     : '未连接 TO';
+  const clearDragPreview = useCallback(() => {
+    if (dragPreviewRef.current) {
+      dragPreviewRef.current.remove();
+      dragPreviewRef.current = null;
+    }
+  }, []);
   const handleDragStart = useCallback((event) => {
     event.stopPropagation();
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('application/x-transition-id', transition.id);
     event.dataTransfer.setData('text/plain', transition.id);
     setDragging(true);
+    clearDragPreview();
 
     if (tagRef.current) {
       const rect = tagRef.current.getBoundingClientRect();
+      const rawWidth = tagRef.current.offsetWidth || rect.width;
+      const rawHeight = tagRef.current.offsetHeight || rect.height;
+      const scale = rawWidth ? rect.width / rawWidth : 1;
+      const preview = tagRef.current.cloneNode(true);
+      const wrapper = document.createElement('div');
+
+      preview.classList.remove('dragging');
+      wrapper.className = 'transition-drag-preview';
+      wrapper.style.width = `${rect.width}px`;
+      wrapper.style.height = `${rect.height}px`;
+      preview.style.width = `${rawWidth}px`;
+      preview.style.height = `${rawHeight}px`;
+      preview.style.transform = `scale(${scale})`;
+      preview.style.transformOrigin = 'top left';
+      wrapper.appendChild(preview);
+      document.body.appendChild(wrapper);
+      dragPreviewRef.current = wrapper;
       event.dataTransfer.setDragImage(
-        tagRef.current,
+        wrapper,
         Math.max(0, event.clientX - rect.left),
         Math.max(0, event.clientY - rect.top),
       );
     }
-  }, [transition.id]);
+  }, [clearDragPreview, transition.id]);
   const handleDragEnd = useCallback(() => {
     setDragging(false);
-  }, []);
+    setDropPlacement('');
+    clearDragPreview();
+  }, [clearDragPreview]);
   const handleDragOver = useCallback((event) => {
     const draggedId = Array.from(event.dataTransfer.types).includes('application/x-transition-id');
 
     if (draggedId) {
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
+      const rect = event.currentTarget.getBoundingClientRect();
+      const placement = event.clientY > rect.top + rect.height / 2 ? 'after' : 'before';
+      setDropPlacement(placement);
+    }
+  }, []);
+  const handleDragLeave = useCallback((event) => {
+    if (!event.currentTarget.contains(event.relatedTarget)) {
+      setDropPlacement('');
     }
   }, []);
   const handleDrop = useCallback((event) => {
     const draggedId = event.dataTransfer.getData('application/x-transition-id');
 
     if (!draggedId || draggedId === transition.id) {
+      setDropPlacement('');
       return;
     }
 
@@ -1581,11 +1618,18 @@ function TransitionTag({ transition, stateOptions, onUpdate, onDelete, onReorder
     event.stopPropagation();
     const rect = event.currentTarget.getBoundingClientRect();
     const placement = event.clientY > rect.top + rect.height / 2 ? 'after' : 'before';
+    setDropPlacement('');
     onReorder?.(draggedId, transition.id, placement);
   }, [onReorder, transition.id]);
 
   return (
-    <article ref={tagRef} className={`transition-tag ${expanded ? 'expanded' : ''} ${dragging ? 'dragging' : ''}`} onDragOver={handleDragOver} onDrop={handleDrop}>
+    <article
+      ref={tagRef}
+      className={`transition-tag ${expanded ? 'expanded' : ''} ${dragging ? 'dragging' : ''} ${dropPlacement ? `drop-${dropPlacement}` : ''}`}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
       <Handle
         id={`out-${transition.id}`}
         className="flow-handle out transition-port"
