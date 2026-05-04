@@ -278,6 +278,25 @@ function normalizeStateId(value) {
 
 const normalizeContactId = normalizeStateId;
 
+function dedupeStatesById(states = []) {
+  const seen = new Set();
+  const result = [];
+
+  for (let index = states.length - 1; index >= 0; index -= 1) {
+    const state = states[index];
+    const stateId = normalizeStateId(state.id || '');
+
+    if (!stateId || seen.has(stateId)) {
+      continue;
+    }
+
+    seen.add(stateId);
+    result.unshift({ ...state, id: stateId });
+  }
+
+  return result;
+}
+
 function suggestContactInterface(contactId) {
   const words = normalizeContactId(contactId).split('_').filter(Boolean);
   const name = words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join('');
@@ -1497,6 +1516,7 @@ ${lines}
 }
 
 function buildPrompt(spec) {
+  const outputSpec = { ...spec, states: dedupeStatesById(spec.states || []) };
   const externalContacts = (spec.contacts || []).filter((contact) => contact.group !== 'internal');
   const internalContacts = (spec.contacts || []).filter((contact) => contact.group === 'internal');
   const formatContacts = (contacts) => contacts.length
@@ -1511,8 +1531,8 @@ ${formatContacts(externalContacts)}
 ### Internal Contacts
 
 ${formatContacts(internalContacts)}`;
-  const stateSections = spec.states.map((state) => {
-    const transitions = spec.transitions.filter((transition) => transition.from === state.id || transition.from === '*');
+  const stateSections = outputSpec.states.map((state) => {
+    const transitions = outputSpec.transitions.filter((transition) => transition.from === state.id || transition.from === '*');
     const transitionText = transitions.length
       ? transitions.map((transition) => `- To ${transition.to || '未连接'}: ${transition.condition} (priority: ${transition.priority}; contacts: ${(transition.requiredContacts || []).join(', ') || 'none'})`).join('\n')
       : '- 无';
@@ -1585,7 +1605,7 @@ ${listText(spec.task.implementationRequirements)}
 ## Machine Readable JSON
 
 \`\`\`json
-${JSON.stringify(spec, null, 2)}
+${JSON.stringify(outputSpec, null, 2)}
 \`\`\`
 `;
 }
@@ -2172,11 +2192,12 @@ const edgeTypes = {
 };
 
 function specToNodes(spec, handlers = {}) {
+  const renderStates = dedupeStatesById(spec.states || []);
   const { outgoing, incoming } = getTransitionCounts(spec);
   const outgoingGroups = groupOutgoingTransitions(spec);
-  const stateOptions = spec.states.map((state) => ({ id: state.id, name: state.name }));
+  const stateOptions = renderStates.map((state) => ({ id: state.id, name: state.name }));
 
-  const nodes = spec.states.map((state) => ({
+  const nodes = renderStates.map((state) => ({
     id: state.id,
     type: 'state',
     position: spec.ui.statePositions[state.id] || { x: 0, y: 0 },
@@ -2610,6 +2631,15 @@ function App() {
       return;
     }
 
+    const idExists = nextId !== contactId && (nextSpec.contacts || []).some((contact) => contact.id === nextId);
+
+    if (idExists) {
+      window.alert(`触点 ID 已存在：${nextId}`);
+      return;
+    }
+
+    const replaceContactReference = (items = []) => items.map((id) => normalizeContactId(id) === contactId ? nextId : id);
+
     nextSpec.contacts = (nextSpec.contacts || []).map((contact) => (
       contact.id === contactId
         ? {
@@ -2625,9 +2655,14 @@ function App() {
 
     if (nextId !== contactId) {
       setExpandedContactId((current) => current === contactId ? nextId : current);
+      nextSpec.states = nextSpec.states.map((state) => ({
+        ...state,
+        requiredData: replaceContactReference(state.requiredData || []),
+      }));
       nextSpec.transitions = nextSpec.transitions.map((transition) => ({
         ...transition,
-        requiredContacts: (transition.requiredContacts || []).map((id) => id === contactId ? nextId : id),
+        requiredContacts: replaceContactReference(transition.requiredContacts || []),
+        requiredData: replaceContactReference(transition.requiredData || []),
       }));
     }
 
@@ -2669,6 +2704,13 @@ function App() {
       const nextId = normalizeStateId(patch.id);
 
       if (!nextId) {
+        return;
+      }
+
+      const idExists = nextSpec.states.some((state) => state.id === nextId && state.id !== previousId);
+
+      if (idExists) {
+        window.alert(`状态 ID 已存在：${nextId}`);
         return;
       }
 
@@ -3052,7 +3094,7 @@ function App() {
 
   const exportProject = useCallback(() => {
     const project = {
-      ...deriveTransitionPriorities(spec),
+      ...deriveTransitionPriorities({ ...spec, states: dedupeStatesById(spec.states || []) }),
       documentType: projectDocumentType,
       schemaVersion: spec.schemaVersion || '1.0.0',
     };
