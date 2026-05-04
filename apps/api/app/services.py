@@ -1,0 +1,450 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+from copy import deepcopy
+from pathlib import Path
+from typing import Any
+
+ID_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+PROJECT_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+PROJECT_EXTENSION = ".ai-state-project.json"
+
+
+def repo_root() -> Path:
+    return Path(__file__).resolve().parents[3]
+
+
+def projects_dir() -> Path:
+    configured = os.environ.get("AI_STATE_PROJECTS_DIR")
+    if configured:
+        return Path(configured).expanduser().resolve()
+    return repo_root() / "projects"
+
+
+def compact(value: Any) -> Any:
+    if isinstance(value, dict):
+        result: dict[str, Any] = {}
+        for key, item in value.items():
+            cleaned = compact(item)
+            if cleaned in ("", None, [], {}):
+                continue
+            result[key] = cleaned
+        return result
+    if isinstance(value, list):
+        return [item for item in (compact(item) for item in value) if item not in ("", None, [], {})]
+    if isinstance(value, str):
+        return value.strip()
+    return value
+
+
+def as_list(value: Any) -> list[Any]:
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return value
+    return [value]
+
+
+def as_string_list(value: Any) -> list[str]:
+    return [str(item).strip() for item in as_list(value) if str(item).strip()]
+
+
+def dedupe_by_id(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    order: list[str] = []
+    by_id: dict[str, dict[str, Any]] = {}
+    for item in items:
+        item_id = str(item.get("id", "")).strip()
+        if not item_id:
+            continue
+        if item_id not in by_id:
+            order.append(item_id)
+        by_id[item_id] = item
+    return [by_id[item_id] for item_id in order]
+
+
+def normalize_project(project: dict[str, Any]) -> dict[str, Any]:
+    source = deepcopy(project)
+    task = source.get("task") if isinstance(source.get("task"), dict) else {}
+
+    normalized: dict[str, Any] = {
+        "schemaVersion": str(source.get("schemaVersion") or "1.0.0"),
+        "documentType": str(source.get("documentType") or "unity-ai-state-project"),
+        "task": {
+            "title": str(task.get("title") or ""),
+            "targetObject": str(task.get("targetObject") or ""),
+            "targetModule": str(task.get("targetModule") or ""),
+            "goal": str(task.get("goal") or ""),
+            "projectScanHints": as_string_list(task.get("projectScanHints")),
+            "implementationRequirements": as_string_list(task.get("implementationRequirements")),
+        },
+        "contacts": [],
+        "states": [],
+        "transitions": [],
+    }
+
+    for contact in as_list(source.get("contacts")):
+        if not isinstance(contact, dict):
+            continue
+        normalized["contacts"].append(
+            {
+                "id": str(contact.get("id") or "").strip(),
+                "name": str(contact.get("name") or "").strip(),
+                "group": "internal" if contact.get("group") == "internal" else "external",
+                "description": str(contact.get("description") or "").strip(),
+                "returnValue": str(contact.get("returnValue") or "").strip(),
+                "suggestedInterface": str(contact.get("suggestedInterface") or "").strip(),
+            }
+        )
+
+    for state in as_list(source.get("states")):
+        if not isinstance(state, dict):
+            continue
+        normalized["states"].append(
+            {
+                "id": str(state.get("id") or "").strip(),
+                "name": str(state.get("name") or "").strip(),
+                "purpose": str(state.get("purpose") or "").strip(),
+                "behavior": as_string_list(state.get("behavior")),
+                "codexNotes": str(state.get("codexNotes") or "").strip(),
+            }
+        )
+
+    for transition in as_list(source.get("transitions")):
+        if not isinstance(transition, dict):
+            continue
+        from_state = str(transition.get("from") or "").strip()
+        to_state = str(transition.get("to") or "").strip()
+        priority = transition.get("priority")
+        try:
+            priority_value = int(priority)
+        except (TypeError, ValueError):
+            priority_value = 10
+        if from_state == "*" and to_state == "dead":
+            priority_value = 9999
+        normalized["transitions"].append(
+            {
+                "id": str(transition.get("id") or "").strip(),
+                "from": from_state,
+                "to": to_state,
+                "condition": str(transition.get("condition") or "").strip(),
+                "requiredContacts": as_string_list(
+                    transition.get("requiredContacts", transition.get("requiredData"))
+                ),
+                "priority": priority_value,
+                "codexNotes": str(transition.get("codexNotes") or "").strip(),
+            }
+        )
+
+    if isinstance(source.get("ui"), dict):
+        normalized["ui"] = source["ui"]
+
+    normalized["contacts"] = dedupe_by_id(normalized["contacts"])
+    normalized["states"] = dedupe_by_id(normalized["states"])
+    normalized["transitions"] = dedupe_by_id(normalized["transitions"])
+    return normalized
+
+
+def make_issue(severity: str, code: str, path: str, message: str) -> dict[str, str]:
+    return {"severity": severity, "code": code, "path": path, "message": message}
+
+
+def validate_basic(project: dict[str, Any]) -> dict[str, Any]:
+    normalized = normalize_project(project)
+    issues: list[dict[str, str]] = []
+    raw_states = [item for item in as_list(project.get("states")) if isinstance(item, dict)]
+    raw_contacts = [item for item in as_list(project.get("contacts")) if isinstance(item, dict)]
+    raw_transitions = [item for item in as_list(project.get("transitions")) if isinstance(item, dict)]
+
+    check_duplicates(raw_states, "states", issues)
+    check_duplicates(raw_contacts, "contacts", issues)
+    check_duplicates(raw_transitions, "transitions", issues)
+
+    state_ids = {state["id"] for state in normalized["states"] if state.get("id")}
+    contact_ids = {contact["id"] for contact in normalized["contacts"] if contact.get("id")}
+    incoming: dict[str, int] = {state_id: 0 for state_id in state_ids}
+    outgoing: dict[str, int] = {state_id: 0 for state_id in state_ids}
+
+    for index, state in enumerate(normalized["states"]):
+        state_id = state.get("id", "")
+        if not state_id:
+            issues.append(make_issue("error", "state.empty_id", f"states[{index}].id", "状态 ID 不能为空。"))
+        elif not ID_PATTERN.match(state_id):
+            issues.append(
+                make_issue("error", "state.invalid_id", f"states[{index}].id", "状态 ID 必须是英文、数字或下划线，并且不能以数字开头。")
+            )
+        if not state.get("behavior"):
+            issues.append(make_issue("warning", "state.empty_behavior", f"states[{index}].behavior", "状态执行内容为空。"))
+
+    for index, contact in enumerate(normalized["contacts"]):
+        contact_id = contact.get("id", "")
+        if not contact_id:
+            issues.append(make_issue("error", "contact.empty_id", f"contacts[{index}].id", "触点 ID 不能为空。"))
+        elif not ID_PATTERN.match(contact_id):
+            issues.append(
+                make_issue("error", "contact.invalid_id", f"contacts[{index}].id", "触点 ID 必须是英文、数字或下划线，并且不能以数字开头。")
+            )
+
+    for index, transition in enumerate(normalized["transitions"]):
+        transition_id = transition.get("id", "")
+        from_state = transition.get("from", "")
+        to_state = transition.get("to", "")
+        if not transition_id:
+            issues.append(make_issue("error", "transition.empty_id", f"transitions[{index}].id", "转换 ID 不能为空。"))
+        elif not ID_PATTERN.match(transition_id):
+            issues.append(
+                make_issue("error", "transition.invalid_id", f"transitions[{index}].id", "转换 ID 必须是英文、数字或下划线，并且不能以数字开头。")
+            )
+        if not from_state:
+            issues.append(make_issue("error", "transition.empty_from", f"transitions[{index}].from", "转换 from 不能为空。"))
+        elif from_state != "*" and from_state not in state_ids:
+            issues.append(
+                make_issue("error", "transition.missing_from", f"transitions[{index}].from", f"转换来源状态 `{from_state}` 不存在。")
+            )
+        if not to_state:
+            issues.append(make_issue("error", "transition.empty_to", f"transitions[{index}].to", "转换 to 不能为空。"))
+        elif to_state not in state_ids:
+            issues.append(
+                make_issue("error", "transition.missing_to", f"transitions[{index}].to", f"转换目标状态 `{to_state}` 不存在。")
+            )
+        if from_state == "*" and to_state == "dead" and transition.get("priority") != 9999:
+            issues.append(
+                make_issue("warning", "transition.any_dead_priority", f"transitions[{index}].priority", "`* -> dead` 应使用优先级 9999。")
+            )
+        if not transition.get("condition"):
+            issues.append(make_issue("warning", "transition.empty_condition", f"transitions[{index}].condition", "转换条件为空。"))
+        for contact_id in transition.get("requiredContacts", []):
+            if contact_id not in contact_ids:
+                issues.append(
+                    make_issue(
+                        "error",
+                        "transition.missing_contact",
+                        f"transitions[{index}].requiredContacts",
+                        f"转换引用的触点 `{contact_id}` 不存在。",
+                    )
+                )
+        if from_state in outgoing:
+            outgoing[from_state] += 1
+        if to_state in incoming:
+            incoming[to_state] += 1
+
+    for state_id in sorted(state_ids):
+        if state_id == "dead":
+            continue
+        if incoming.get(state_id, 0) == 0 and outgoing.get(state_id, 0) == 0:
+            issues.append(make_issue("warning", "state.isolated", f"states.{state_id}", f"状态 `{state_id}` 没有任何输入或输出转换。"))
+
+    return {
+        "ok": not any(issue["severity"] == "error" for issue in issues),
+        "issues": issues,
+        "summary": {
+            "states": len(normalized["states"]),
+            "contacts": len(normalized["contacts"]),
+            "transitions": len(normalized["transitions"]),
+            "errors": sum(1 for issue in issues if issue["severity"] == "error"),
+            "warnings": sum(1 for issue in issues if issue["severity"] == "warning"),
+        },
+    }
+
+
+def check_duplicates(items: list[dict[str, Any]], label: str, issues: list[dict[str, str]]) -> None:
+    seen: set[str] = set()
+    duplicates: set[str] = set()
+    for item in items:
+        item_id = str(item.get("id") or "").strip()
+        if not item_id:
+            continue
+        if item_id in seen:
+            duplicates.add(item_id)
+        seen.add(item_id)
+    for item_id in sorted(duplicates):
+        issues.append(make_issue("error", f"{label}.duplicate_id", label, f"`{item_id}` 重复。"))
+
+
+def export_spec(project: dict[str, Any]) -> dict[str, Any]:
+    normalized = normalize_project(project)
+    state_ids = {state["id"] for state in normalized["states"] if state.get("id")}
+
+    transitions = []
+    for transition in normalized["transitions"]:
+        if not transition.get("from") or not transition.get("to"):
+            continue
+        if transition["from"] != "*" and transition["from"] not in state_ids:
+            continue
+        if transition["to"] not in state_ids:
+            continue
+        exported = {
+            "id": transition["id"],
+            "from": transition["from"],
+            "to": transition["to"],
+            "condition": transition["condition"],
+            "requiredContacts": transition.get("requiredContacts", []),
+            "priority": 9999 if transition["from"] == "*" and transition["to"] == "dead" else transition["priority"],
+            "codexNotes": transition.get("codexNotes", ""),
+        }
+        transitions.append(compact(exported))
+
+    spec = {
+        "schemaVersion": "1.0.0",
+        "documentType": "unity-ai-codex-spec",
+        "task": compact(normalized["task"]),
+        "contacts": [compact(contact) for contact in normalized["contacts"]],
+        "states": [compact(state) for state in normalized["states"]],
+        "transitions": transitions,
+    }
+    return compact(spec)
+
+
+def generate_prompt(project: dict[str, Any]) -> str:
+    spec = export_spec(project)
+    task = spec.get("task", {})
+    contacts = spec.get("contacts", [])
+    states = spec.get("states", [])
+    transitions = spec.get("transitions", [])
+
+    transitions_by_from: dict[str, list[dict[str, Any]]] = {}
+    for transition in transitions:
+        transitions_by_from.setdefault(transition.get("from", ""), []).append(transition)
+
+    lines: list[str] = [
+        "# Unity AI State Machine Specification",
+        "",
+        "## Target",
+        "",
+        f"- Task: {task.get('title', '')}",
+        f"- Target object: {task.get('targetObject', '')}",
+        f"- Target module: {task.get('targetModule', '')}",
+        "",
+        "## Goal",
+        "",
+        str(task.get("goal", "")),
+        "",
+        "## Required Project Scan",
+        "",
+    ]
+
+    lines.extend(f"- {item}" for item in task.get("projectScanHints", []))
+    lines.extend(["", "## Contacts", "", "Contacts are read-only touch points used by transition conditions.", ""])
+
+    for group_id, group_title in (("external", "External Contacts"), ("internal", "Internal Contacts")):
+        grouped = [contact for contact in contacts if contact.get("group", "external") == group_id]
+        if not grouped:
+            continue
+        lines.extend([f"### {group_title}", ""])
+        for contact in grouped:
+            interface = f" / {contact.get('suggestedInterface')}" if contact.get("suggestedInterface") else ""
+            note = f" ({contact.get('name')})" if contact.get("name") else ""
+            lines.append(f"- `{contact.get('id')}`{note}{interface}")
+            if contact.get("description"):
+                lines.append(f"  Description: {contact.get('description')}")
+            if contact.get("returnValue"):
+                lines.append(f"  Return: {contact.get('returnValue')}")
+        lines.append("")
+
+    lines.extend(["## States", ""])
+    for state in states:
+        state_note = f" - {state.get('name')}" if state.get("name") else ""
+        lines.extend([f"### `{state.get('id')}`{state_note}", "", "Responsibility:", str(state.get("purpose", "")), "", "Execution:"])
+        behavior = state.get("behavior", [])
+        if behavior:
+            lines.extend(f"- {item}" for item in behavior)
+        else:
+            lines.append("- 无")
+        lines.extend(["", "Transitions:"])
+        outgoing = transitions_by_from.get(state.get("id", ""), [])
+        if outgoing:
+            for transition in outgoing:
+                contact_text = ", ".join(transition.get("requiredContacts", [])) or "none"
+                lines.append(
+                    f"- To {transition.get('to')}: {transition.get('condition', '')} "
+                    f"(priority: {transition.get('priority')}; contacts: {contact_text})"
+                )
+        else:
+            lines.append("- 无")
+        if state.get("codexNotes"):
+            lines.extend(["", "Codex Notes:", str(state.get("codexNotes"))])
+        lines.append("")
+
+    any_transitions = transitions_by_from.get("*", [])
+    if any_transitions:
+        lines.extend(["## Global Transitions", ""])
+        for transition in any_transitions:
+            contact_text = ", ".join(transition.get("requiredContacts", [])) or "none"
+            lines.append(
+                f"- To {transition.get('to')}: {transition.get('condition', '')} "
+                f"(priority: {transition.get('priority')}; contacts: {contact_text})"
+            )
+        lines.append("")
+
+    lines.extend(["## Transition Index", ""])
+    for transition in transitions:
+        contact_text = ", ".join(transition.get("requiredContacts", [])) or "none"
+        lines.append(
+            f"- `{transition.get('id')}`: {transition.get('from')} -> {transition.get('to')}; "
+            f"condition: {transition.get('condition', '')}; contacts: {contact_text}; priority: {transition.get('priority')}"
+        )
+
+    lines.extend(["", "## Implementation Requirements", ""])
+    lines.extend(f"- {item}" for item in task.get("implementationRequirements", []))
+    lines.extend(
+        [
+            "",
+            "## Execution Instructions For Codex",
+            "",
+            "- First audit the graph before code generation.",
+            "- Before editing, inspect the existing Unity project structure and report planned file changes.",
+            "- Prefer existing project conventions and interfaces over new abstractions.",
+            "- Keep state behavior readable and isolated.",
+            "- Do not make broad unrelated refactors.",
+            "",
+            "## Machine Readable JSON",
+            "",
+            "```json",
+            json.dumps(spec, ensure_ascii=False, indent=2),
+            "```",
+        ]
+    )
+    return "\n".join(lines).strip() + "\n"
+
+
+def safe_project_path(project_id: str) -> Path:
+    if not PROJECT_ID_PATTERN.match(project_id):
+        raise ValueError("project_id 只能包含英文、数字、下划线、点和短横线，并且不能以符号开头。")
+    directory = projects_dir()
+    path = (directory / f"{project_id}{PROJECT_EXTENSION}").resolve()
+    if directory.resolve() not in path.parents:
+        raise ValueError("project_id 不能跳出工程目录。")
+    return path
+
+
+def list_projects() -> list[dict[str, Any]]:
+    directory = projects_dir()
+    if not directory.exists():
+        return []
+    projects = []
+    for path in sorted(directory.glob(f"*{PROJECT_EXTENSION}")):
+        projects.append({"id": path.name[: -len(PROJECT_EXTENSION)], "path": str(path)})
+    return projects
+
+
+def load_project(project_id: str) -> dict[str, Any]:
+    path = safe_project_path(project_id)
+    if not path.exists():
+        raise FileNotFoundError(project_id)
+    with path.open("r", encoding="utf-8") as file:
+        return json.load(file)
+
+
+def save_project(project_id: str, project: dict[str, Any], overwrite: bool = True) -> dict[str, Any]:
+    path = safe_project_path(project_id)
+    if path.exists() and not overwrite:
+        raise FileExistsError(project_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    normalized = normalize_project(project)
+    normalized["documentType"] = "unity-ai-state-project"
+    with path.open("w", encoding="utf-8") as file:
+        json.dump(normalized, file, ensure_ascii=False, indent=2)
+        file.write("\n")
+    return {"id": project_id, "path": str(path), "project": normalized}
+

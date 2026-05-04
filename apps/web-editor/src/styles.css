@@ -1468,3 +1468,51 @@ select:focus {
 .node-resize-handle:hover {
   transform: scale(1.04);
 }
+
+.api-status {
+  align-items: center;
+  border-radius: 999px;
+  color: var(--muted);
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 900;
+  min-height: 34px;
+  padding: 7px 10px;
+  white-space: nowrap;
+}
+
+.api-status.ok {
+  background: rgba(201, 100, 66, 0.12);
+  color: var(--accent);
+}
+
+.api-status.warn {
+  background: rgba(217, 151, 87, 0.16);
+  color: #8a5d22;
+}
+
+.api-status.offline {
+  background: rgba(94, 93, 89, 0.12);
+  color: var(--muted);
+}
+
+.api-status.syncing {
+  background: rgba(201, 100, 66, 0.1);
+  color: var(--accent);
+}
+
+.validation-summary {
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 900;
+  padding: 8px 12px;
+}
+
+.validation-summary.ok {
+  color: var(--accent);
+}
+
+.validation-summary.warn {
+  color: #8a5d22;
+}

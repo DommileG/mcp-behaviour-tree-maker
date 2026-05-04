@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "unity_ai_state_graph": {
+      "command": "./scripts/start-mcp-state-graph.zsh",
+      "args": [],
+      "env": {
+        "AI_STATE_WORKSPACE": ".",
+        "AI_STATE_PROJECTS_DIR": "./projects",
+        "UNITY_PROJECT_PATH": "./unity",
+        "AI_STATE_AUTO_START_APP": "1"
+      }
+    }
+  }
+}

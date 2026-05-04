@@ -3,7 +3,18 @@
 node_modules/
 dist/
 coverage/
+.venv/
+.mcp-runtime/
+apps/api/.venv/
+apps/mcp-state-graph/.venv/
 mcp-orchestrator/out/
+
+# Local state graph exports
+*.ai-state.json
+*.ai-state-project.json
+*.ai-state-spec.json
+projects/*
+!projects/.gitkeep
 
 # Unity generated folders
 Library/
@@ -15,3 +26,6 @@ Logs/
 UserSettings/
 .vs/
 .vscode/
+__pycache__/
+*.py[cod]
+*.egg-info/

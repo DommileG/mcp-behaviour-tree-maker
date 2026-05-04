@@ -12,14 +12,16 @@ import {
   applyEdgeChanges,
   applyNodeChanges,
 } from '@xyflow/react';
-import { ChevronDown, ChevronRight, Copy, Download, FileJson, GripVertical, LayoutGrid, Plus, RotateCcw, Sparkles, Trash2, Upload } from 'lucide-react';
+import { ChevronDown, ChevronRight, Copy, Download, FileJson, GripVertical, LayoutGrid, Plus, RefreshCw, RotateCcw, Save, Sparkles, Trash2, Upload } from 'lucide-react';
 import '@xyflow/react/dist/style.css';
 import './styles.css';
 
 const storageKey = 'unity-ai-prompt-graph:react-v1';
 const projectDocumentType = 'unity-ai-state-project';
 const legacyDocumentTypes = new Set(['unity-ai-codex-spec', projectDocumentType]);
-const projectFileSuffix = 'ai-state.json';
+const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8787';
+const projectFileSuffix = 'ai-state-project.json';
+const aiSpecFileSuffix = 'ai-state-spec.json';
 const anyNodeId = '__any__';
 const NODE_SCALE = 3;
 const NODE_LAYOUT_VERSION = 2;
@@ -1537,10 +1539,73 @@ ${lines}
 请从这些转换标签右侧拖线到目标状态卡片最右侧的 TO 接入区。`;
 }
 
+function compactOutput(value) {
+  if (Array.isArray(value)) {
+    return value
+      .map(compactOutput)
+      .filter((item) => item !== '' && item !== null && item !== undefined)
+      .filter((item) => !(Array.isArray(item) && item.length === 0))
+      .filter((item) => !(item && typeof item === 'object' && !Array.isArray(item) && Object.keys(item).length === 0));
+  }
+
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value)
+        .map(([key, item]) => [key, compactOutput(item)])
+        .filter(([, item]) => item !== '' && item !== null && item !== undefined)
+        .filter(([, item]) => !(Array.isArray(item) && item.length === 0))
+        .filter(([, item]) => !(item && typeof item === 'object' && !Array.isArray(item) && Object.keys(item).length === 0)),
+    );
+  }
+
+  return typeof value === 'string' ? value.trim() : value;
+}
+
+function buildProjectDocument(spec) {
+  return {
+    ...deriveTransitionPriorities({ ...spec, states: dedupeStatesById(spec.states || []) }),
+    documentType: projectDocumentType,
+    schemaVersion: spec.schemaVersion || '1.0.0',
+  };
+}
+
+function buildAiSpec(spec) {
+  const project = buildProjectDocument(spec);
+  const stateIds = new Set((project.states || []).map((state) => state.id).filter(Boolean));
+  const transitions = (project.transitions || [])
+    .filter((transition) => transition.from && transition.to)
+    .filter((transition) => transition.from === '*' || stateIds.has(transition.from))
+    .filter((transition) => stateIds.has(transition.to))
+    .map((transition) => compactOutput({
+      id: transition.id,
+      from: transition.from,
+      to: transition.to,
+      condition: transition.condition,
+      requiredContacts: transition.requiredContacts || transition.requiredData || [],
+      priority: transition.from === '*' && transition.to === 'dead' ? 9999 : transition.priority,
+      codexNotes: transition.codexNotes,
+    }));
+
+  return compactOutput({
+    schemaVersion: '1.0.0',
+    documentType: 'unity-ai-codex-spec',
+    task: project.task,
+    contacts: project.contacts || [],
+    states: (project.states || []).map((state) => compactOutput({
+      id: state.id,
+      name: state.name,
+      purpose: state.purpose,
+      behavior: state.behavior || [],
+      codexNotes: state.codexNotes,
+    })),
+    transitions,
+  });
+}
+
 function buildPrompt(spec) {
-  const outputSpec = { ...spec, states: dedupeStatesById(spec.states || []) };
-  const externalContacts = (spec.contacts || []).filter((contact) => contact.group !== 'internal');
-  const internalContacts = (spec.contacts || []).filter((contact) => contact.group === 'internal');
+  const outputSpec = buildAiSpec(spec);
+  const externalContacts = (outputSpec.contacts || []).filter((contact) => contact.group !== 'internal');
+  const internalContacts = (outputSpec.contacts || []).filter((contact) => contact.group === 'internal');
   const formatContacts = (contacts) => contacts.length
     ? contacts.map((contact) => `- \`${contact.id}\`${contact.name ? ` (${contact.name})` : ''}${contact.suggestedInterface ? ` / ${contact.suggestedInterface}` : ''}
   Description: ${contact.description || '未填写'}
@@ -1575,7 +1640,7 @@ Codex Notes:
 ${state.codexNotes || '无'}`;
   }).join('\n\n');
 
-  const transitionSections = spec.transitions
+  const transitionSections = (outputSpec.transitions || [])
     .map((transition) => `- \`${transition.id}\`: ${transition.from} -> ${transition.to || '未连接'}; condition: ${transition.condition}; contacts: ${(transition.requiredContacts || []).join(', ') || 'none'}; priority: ${transition.priority}${transition.codexNotes ? `; note: ${transition.codexNotes}` : ''}`)
     .join('\n');
 
@@ -1630,6 +1695,23 @@ ${listText(spec.task.implementationRequirements)}
 ${JSON.stringify(outputSpec, null, 2)}
 \`\`\`
 `;
+}
+
+async function requestApi(path, options = {}) {
+  const response = await fetch(`${apiBaseUrl}${path}`, {
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options.headers || {}),
+    },
+    ...options,
+  });
+
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(detail || `${response.status} ${response.statusText}`);
+  }
+
+  return response.json();
 }
 
 function useBufferedInputValue(value, onChange) {
@@ -2621,28 +2703,117 @@ function App() {
   const [contactsPanelOpen, setContactsPanelOpen] = useState(false);
   const [expandedContactId, setExpandedContactId] = useState('');
   const [outputPanelOpen, setOutputPanelOpen] = useState(true);
+  const [apiState, setApiState] = useState({
+    status: 'idle',
+    message: '后端待同步',
+    prompt: '',
+    specJson: '',
+    validation: null,
+  });
   const projectFileInputRef = useRef(null);
 
   const deliverableSpec = useMemo(() => deriveTransitionPriorities(spec), [spec]);
   const unconnectedTransitions = useMemo(() => getUnconnectedTransitions(spec), [spec]);
   const outputBlocked = unconnectedTransitions.length > 0;
+  const fallbackAiSpec = useMemo(() => buildAiSpec(deliverableSpec), [deliverableSpec]);
+  const fallbackJsonOutput = useMemo(() => JSON.stringify(fallbackAiSpec, null, 2), [fallbackAiSpec]);
+  const fallbackPromptOutput = useMemo(() => buildPrompt(deliverableSpec), [deliverableSpec]);
   const promptOutput = useMemo(
-    () => outputBlocked ? buildIncompleteOutput(spec, unconnectedTransitions) : buildPrompt(deliverableSpec),
-    [deliverableSpec, outputBlocked, spec, unconnectedTransitions],
+    () => outputBlocked ? buildIncompleteOutput(spec, unconnectedTransitions) : (apiState.prompt || fallbackPromptOutput),
+    [apiState.prompt, fallbackPromptOutput, outputBlocked, spec, unconnectedTransitions],
   );
-  const output = outputBlocked ? promptOutput : outputMode === 'json' ? jsonDraft : promptOutput;
+  const jsonOutput = useMemo(
+    () => outputBlocked ? promptOutput : (apiState.specJson || jsonDraft || fallbackJsonOutput),
+    [apiState.specJson, fallbackJsonOutput, jsonDraft, outputBlocked, promptOutput],
+  );
+  const output = outputBlocked ? promptOutput : outputMode === 'json' ? jsonOutput : promptOutput;
   const panelsCollapsed = !taskPanelOpen && !contactsPanelOpen && !outputPanelOpen;
 
   const commitSpec = useCallback((nextInput) => {
     const next = normalizeSpec(nextInput);
     localStorage.setItem(storageKey, JSON.stringify(next));
     setSpec(next);
-    setJsonDraft(JSON.stringify(deriveTransitionPriorities(next), null, 2));
+    setJsonDraft(JSON.stringify(buildAiSpec(deriveTransitionPriorities(next)), null, 2));
   }, []);
+
+  const refreshBackendOutput = useCallback(async (targetSpec, options = {}) => {
+    if (outputBlocked && !options.force) {
+      return;
+    }
+
+    const project = buildProjectDocument(targetSpec || deliverableSpec);
+    const signal = options.signal;
+
+    setApiState((current) => ({
+      ...current,
+      status: options.quiet ? current.status : 'syncing',
+      message: options.quiet ? current.message : '同步后端中',
+    }));
+
+    try {
+      const [validation, specResponse, promptResponse] = await Promise.all([
+        requestApi('/api/project/validate-basic', {
+          method: 'POST',
+          body: JSON.stringify({ project }),
+          signal,
+        }),
+        requestApi('/api/project/export-spec', {
+          method: 'POST',
+          body: JSON.stringify({ project }),
+          signal,
+        }),
+        requestApi('/api/project/export-prompt', {
+          method: 'POST',
+          body: JSON.stringify({ project }),
+          signal,
+        }),
+      ]);
+      const nextSpecJson = JSON.stringify(specResponse.spec, null, 2);
+
+      setJsonDraft(nextSpecJson);
+      setApiState({
+        status: validation.ok ? 'ok' : 'warn',
+        message: validation.ok ? '后端已同步' : `校验 ${validation.summary.errors} 错误 / ${validation.summary.warnings} 警告`,
+        prompt: promptResponse.prompt,
+        specJson: nextSpecJson,
+        validation,
+      });
+    } catch (error) {
+      if (error.name === 'AbortError') {
+        return;
+      }
+
+      setJsonDraft(fallbackJsonOutput);
+      setApiState((current) => ({
+        ...current,
+        status: 'offline',
+        message: '后端未连接，使用前端本地导出',
+        prompt: '',
+        specJson: fallbackJsonOutput,
+        validation: null,
+      }));
+    }
+  }, [deliverableSpec, fallbackJsonOutput, outputBlocked]);
 
   useEffect(() => {
     setEdges(specToEdges(spec, nodes, { activeNodeIds: draggingNodeIds }));
   }, [draggingNodeIds, nodes, spec]);
+
+  useEffect(() => {
+    if (outputBlocked) {
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      refreshBackendOutput(deliverableSpec, { quiet: true, signal: controller.signal });
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [deliverableSpec, outputBlocked, refreshBackendOutput]);
 
   useEffect(() => {
     const closeMenu = () => setContextMenu(null);
@@ -3220,15 +3391,51 @@ function App() {
     return `${baseName}.${projectFileSuffix}`;
   }, [spec.task?.targetObject, spec.task?.title]);
 
+  const getProjectId = useCallback(() => {
+    const rawName = spec.task?.targetObject || spec.task?.title || 'ai_state_project';
+    return normalizeStateId(rawName) || 'ai_state_project';
+  }, [spec.task?.targetObject, spec.task?.title]);
+
   const exportProject = useCallback(() => {
-    const project = {
-      ...deriveTransitionPriorities({ ...spec, states: dedupeStatesById(spec.states || []) }),
-      documentType: projectDocumentType,
-      schemaVersion: spec.schemaVersion || '1.0.0',
-    };
+    const project = buildProjectDocument(spec);
 
     download(getProjectFileName(), JSON.stringify(project, null, 2), 'application/json;charset=utf-8');
   }, [download, getProjectFileName, spec]);
+
+  const saveProjectToApi = useCallback(async () => {
+    const projectId = getProjectId();
+
+    setApiState((current) => ({ ...current, status: 'syncing', message: '保存工程中' }));
+
+    try {
+      await requestApi(`/api/projects/${projectId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ project: buildProjectDocument(spec) }),
+      });
+      await refreshBackendOutput(spec, { force: true });
+      setApiState((current) => ({ ...current, status: 'ok', message: `已保存：${projectId}` }));
+    } catch (error) {
+      setApiState((current) => ({ ...current, status: 'offline', message: `保存失败：${error.message}` }));
+    }
+  }, [getProjectId, refreshBackendOutput, spec]);
+
+  const loadProjectFromApi = useCallback(async () => {
+    const projectId = getProjectId();
+
+    setApiState((current) => ({ ...current, status: 'syncing', message: '读取工程中' }));
+
+    try {
+      const response = await requestApi(`/api/projects/${projectId}`);
+      const next = normalizeSpec(response.project);
+      setSelectedStateId(next.states[0]?.id || '');
+      setSelectedTransitionId('');
+      setOutputMode('prompt');
+      commitSpec(next);
+      setApiState((current) => ({ ...current, status: 'ok', message: `已读取：${projectId}` }));
+    } catch (error) {
+      setApiState((current) => ({ ...current, status: 'offline', message: `读取失败：${error.message}` }));
+    }
+  }, [commitSpec, getProjectId]);
 
   const importProject = useCallback((event) => {
     const file = event.target.files?.[0];
@@ -3281,11 +3488,14 @@ function App() {
             ref={projectFileInputRef}
             className="project-file-input"
             type="file"
-            accept=".ai-state.json,.json,application/json"
+            accept=".ai-state-project.json,.ai-state.json,.json,application/json"
             onChange={importProject}
           />
           <button type="button" onClick={() => projectFileInputRef.current?.click()}><Upload size={16} />导入工程</button>
           <button type="button" onClick={exportProject}><Download size={16} />导出工程</button>
+          <button type="button" onClick={saveProjectToApi}><Save size={16} />保存服务</button>
+          <button type="button" onClick={loadProjectFromApi}><RefreshCw size={16} />读取服务</button>
+          <span className={`api-status ${apiState.status}`}>{apiState.message}</span>
         </div>
         <div className="top-actions">
           <button type="button" onClick={addState}><Plus size={16} />状态</button>
@@ -3478,11 +3688,17 @@ function App() {
                   </div>
                   <div className="icon-row">
                     <button type="button" title="复制" disabled={outputBlocked} onClick={copyOutput}><Copy size={16} /></button>
-                    <button type="button" title="下载" disabled={outputBlocked} onClick={() => download(outputMode === 'json' ? `${spec.task.targetObject}-spec.json` : `${spec.task.targetObject}-codex-prompt.md`, output, outputMode === 'json' ? 'application/json' : 'text/markdown')}><Download size={16} /></button>
+                    <button type="button" title="刷新后端输出" disabled={outputBlocked} onClick={() => refreshBackendOutput(deliverableSpec, { force: true })}><RefreshCw size={16} /></button>
+                    <button type="button" title="下载" disabled={outputBlocked} onClick={() => download(outputMode === 'json' ? `${normalizeStateId(spec.task.targetObject || spec.task.title) || 'ai_state'}.${aiSpecFileSuffix}` : `${normalizeStateId(spec.task.targetObject || spec.task.title) || 'ai_state'}-codex-prompt.md`, output, outputMode === 'json' ? 'application/json' : 'text/markdown')}><Download size={16} /></button>
                   </div>
                 </div>
                 {outputPanelOpen && (
                   <>
+                    {apiState.validation && (
+                      <div className={`validation-summary ${apiState.validation.ok ? 'ok' : 'warn'}`}>
+                        基础校验：{apiState.validation.summary.errors} 错误 / {apiState.validation.summary.warnings} 警告
+                      </div>
+                    )}
                     <textarea className="output" value={output} readOnly={outputBlocked || outputMode !== 'json'} onChange={(event) => setJsonDraft(event.target.value)} spellCheck="false" />
                     <button className="apply-json" type="button" disabled={outputBlocked || outputMode !== 'json'} onClick={applyJson}>从 JSON 应用</button>
                   </>

@@ -1,0 +1,13 @@
+[project]
+name = "unity-ai-state-graph-mcp"
+version = "0.1.0"
+description = "MCP tools for Unity AI state graph projects and read-only Unity project context."
+requires-python = ">=3.11"
+dependencies = [
+  "mcp>=1.10.0"
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
