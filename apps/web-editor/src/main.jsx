@@ -1640,7 +1640,9 @@ function useBufferedInputValue(value, onChange) {
     },
     onKeyDown: (event) => {
       if (event.key === 'Enter' && event.currentTarget.tagName !== 'TEXTAREA' && !composingRef.current) {
-        event.currentTarget.blur();
+        event.preventDefault();
+        event.stopPropagation();
+        commit(event.currentTarget.value);
       }
     },
   };
@@ -2149,7 +2151,7 @@ function AvoidanceEdge({
       style={{
         ...style,
         stroke: color,
-        strokeWidth: data?.isCrossing ? 2.8 : 2.2,
+        strokeWidth: data?.isCrossing ? 3.8 : 3.2,
       }}
       markerEnd={markerEnd}
       markerStart={markerStart}
