@@ -34,6 +34,7 @@ const EDGE_DIRECT_ROUTE_LIMIT = EDGE_NODE_CLEARANCE * 2;
 const STATE_NODE_WIDTH = 624 * NODE_SCALE;
 const ANY_NODE_WIDTH = 260 * NODE_SCALE;
 const NODE_PORT_HEIGHT = 300 * NODE_SCALE;
+const STATE_NODE_MIN_HEIGHT = 220 * NODE_SCALE;
 const TRANSITION_HANDLE_START_Y = 68 * NODE_SCALE;
 const TRANSITION_HANDLE_STEP_Y = 64 * NODE_SCALE;
 const STATE_SOURCE_X_RATIO = 0.95;
@@ -311,19 +312,34 @@ function getNodeWidthByType(nodeType) {
   return nodeType === 'any' ? ANY_NODE_WIDTH : STATE_NODE_WIDTH;
 }
 
+function getNodeHeight(node) {
+  if (node?.type !== 'state') {
+    return NODE_PORT_HEIGHT;
+  }
+
+  const height = Number(node.data?.size?.height);
+  return Number.isFinite(height) ? Math.max(STATE_NODE_MIN_HEIGHT, height) : NODE_PORT_HEIGHT;
+}
+
+function getStateNodeHeight(spec, stateId) {
+  const height = Number(spec.ui?.stateSizes?.[stateId]?.height);
+  return Number.isFinite(height) ? Math.max(STATE_NODE_MIN_HEIGHT, height) : NODE_PORT_HEIGHT;
+}
+
 function getNodeBounds(node) {
   if (!node) {
     return null;
   }
 
   const width = getNodeWidthByType(node.type);
+  const height = getNodeHeight(node);
   return {
     left: node.position.x,
     right: node.position.x + width,
     top: node.position.y,
-    bottom: node.position.y + NODE_PORT_HEIGHT,
+    bottom: node.position.y + height,
     width,
-    height: NODE_PORT_HEIGHT,
+    height,
   };
 }
 
@@ -339,9 +355,10 @@ function getHandlePoint(node, isSource, handleIndex, handleTotal) {
   }
 
   const width = getNodeWidthByType(node.type);
+  const height = getNodeHeight(node);
   return {
     x: node.position.x + (isSource ? width : 0),
-    y: node.position.y + NODE_PORT_HEIGHT * estimateHandleY(handleIndex, handleTotal),
+    y: node.position.y + height * estimateHandleY(handleIndex, handleTotal),
   };
 }
 
@@ -1381,6 +1398,7 @@ function normalizeSpec(input) {
   spec.transitions ||= [];
   spec.ui ||= {};
   spec.ui.statePositions ||= {};
+  spec.ui.stateSizes ||= {};
   const contactIds = new Set();
   const ensureContact = (rawId) => {
     const id = normalizeContactId(rawId || '');
@@ -1461,6 +1479,8 @@ function normalizeSpec(input) {
       x: 52 * NODE_SCALE + (index % 3) * 728 * NODE_SCALE,
       y: 52 * NODE_SCALE + Math.floor(index / 3) * 320 * NODE_SCALE,
     };
+    spec.ui.stateSizes[state.id] ||= { height: NODE_PORT_HEIGHT };
+    spec.ui.stateSizes[state.id].height = getStateNodeHeight(spec, state.id);
   });
 
   if (spec.transitions.some((transition) => transition.from === '*')) {
@@ -1945,14 +1965,41 @@ function TransitionList({ transitions, stateOptions, contacts, onUpdate, onDelet
 
 function StateNode({ data, selected }) {
   const [expanded, setExpanded] = useState(false);
+  const [draftHeight, setDraftHeight] = useState(null);
   const state = data.state;
   const stateNote = state.name?.trim();
   const inPortCount = Math.max(1, data.ports?.incoming || 0);
   const outgoingTransitions = data.outgoingTransitions || [];
   const selectedWheelClass = selected ? ' nowheel' : '';
+  const savedHeight = Number(data.size?.height) || NODE_PORT_HEIGHT;
+  const renderedHeight = draftHeight || savedHeight;
+  const handleResizePointerDown = useCallback((event) => {
+    event.preventDefault();
+    event.stopPropagation();
+
+    const startY = event.clientY;
+    const startHeight = renderedHeight;
+    const zoom = Math.max(0.03, Number(data.getZoom?.()) || 1);
+    let nextHeight = startHeight;
+
+    const handlePointerMove = (moveEvent) => {
+      nextHeight = Math.max(STATE_NODE_MIN_HEIGHT, Math.round(startHeight + (moveEvent.clientY - startY) / zoom));
+      setDraftHeight(nextHeight);
+    };
+
+    const handlePointerUp = () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      data.onResizeState?.(state.id, { height: nextHeight });
+      setDraftHeight(null);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+  }, [data, renderedHeight, state.id]);
 
   return (
-    <div className={`state-node ${selected ? 'selected' : ''}`}>
+    <div className={`state-node ${selected ? 'selected' : ''}`} style={{ height: renderedHeight }}>
       <section className="target-rail">
         <span>TO</span>
         <Handle
@@ -2021,6 +2068,13 @@ function StateNode({ data, selected }) {
         />
       </section>
 
+      <button
+        className="node-resize-handle nodrag"
+        type="button"
+        title="拖动调整卡片高度"
+        aria-label="拖动调整卡片高度"
+        onPointerDown={handleResizePointerDown}
+      />
     </div>
   );
 }
@@ -2205,6 +2259,9 @@ function specToNodes(spec, handlers = {}) {
       state,
       stateOptions,
       contacts: spec.contacts || [],
+      size: {
+        height: getStateNodeHeight(spec, state.id),
+      },
       outgoingTransitions: outgoingGroups[state.id] || [],
       ports: {
         incoming: incoming[state.id] || 0,
@@ -2722,6 +2779,9 @@ function App() {
       }));
       nextSpec.ui.statePositions[nextId] = nextSpec.ui.statePositions[previousId];
       delete nextSpec.ui.statePositions[previousId];
+      nextSpec.ui.stateSizes ||= {};
+      nextSpec.ui.stateSizes[nextId] = nextSpec.ui.stateSizes[previousId] || { height: NODE_PORT_HEIGHT };
+      delete nextSpec.ui.stateSizes[previousId];
       setSelectedStateId(nextId);
     }
 
@@ -2739,6 +2799,22 @@ function App() {
     const nextSpec = {
       ...spec,
       transitions: spec.transitions.map((transition) => transition.id === transitionId ? nextTransition : transition),
+    };
+    commitSpec(nextSpec);
+  }, [commitSpec, spec]);
+
+  const resizeStateById = useCallback((stateId, patch) => {
+    if (!stateId || stateId === anyNodeId) {
+      return;
+    }
+
+    const height = Math.max(STATE_NODE_MIN_HEIGHT, Math.round(Number(patch.height) || NODE_PORT_HEIGHT));
+    const nextSpec = clone(spec);
+    nextSpec.ui ||= {};
+    nextSpec.ui.stateSizes ||= {};
+    nextSpec.ui.stateSizes[stateId] = {
+      ...(nextSpec.ui.stateSizes[stateId] || {}),
+      height,
     };
     commitSpec(nextSpec);
   }, [commitSpec, spec]);
@@ -2779,8 +2855,10 @@ function App() {
           });
           nextSpec.ui ||= {};
           nextSpec.ui.statePositions ||= {};
+          nextSpec.ui.stateSizes ||= {};
           removedNodeIds.forEach((id) => {
             delete nextSpec.ui.statePositions[id];
+            delete nextSpec.ui.stateSizes[id];
           });
           localStorage.setItem(storageKey, JSON.stringify(nextSpec));
           setJsonDraft(JSON.stringify(deriveTransitionPriorities(nextSpec), null, 2));
@@ -2884,6 +2962,8 @@ function App() {
       codexNotes: '',
     });
     nextSpec.ui.statePositions[id] = position || { x: 104 * NODE_SCALE + (index % 3) * 728 * NODE_SCALE, y: 80 * NODE_SCALE + Math.floor(index / 3) * 300 * NODE_SCALE };
+    nextSpec.ui.stateSizes ||= {};
+    nextSpec.ui.stateSizes[id] = { height: NODE_PORT_HEIGHT };
     setSelectedStateId(id);
     setSelectedTransitionId('');
     commitSpec(nextSpec);
@@ -2935,6 +3015,8 @@ function App() {
     nextSpec.states = nextSpec.states.filter((state) => state.id !== stateId);
     nextSpec.transitions = nextSpec.transitions.filter((transition) => transition.from !== stateId && transition.to !== stateId);
     delete nextSpec.ui.statePositions[stateId];
+    nextSpec.ui.stateSizes ||= {};
+    delete nextSpec.ui.stateSizes[stateId];
 
     const nextSelectedState = nextSpec.states[0]?.id || '';
     setSelectedStateId(nextSelectedState);
@@ -2984,7 +3066,9 @@ function App() {
     onDeleteTransition: deleteTransition,
     onCreateTransition: createTransition,
     onReorderTransition: reorderTransition,
-  }), [createTransition, deleteTransition, reorderTransition, updateStateById, updateTransitionById]);
+    onResizeState: resizeStateById,
+    getZoom: () => flowInstance?.getZoom?.() || 1,
+  }), [createTransition, deleteTransition, flowInstance, reorderTransition, resizeStateById, updateStateById, updateTransitionById]);
 
   useEffect(() => {
     setNodes(specToNodes(spec, nodeHandlers));

@@ -220,6 +220,28 @@ textarea {
   grid-template-columns: 5% 55% 40%;
 }
 
+.node-resize-handle {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  z-index: 8;
+  width: 42px;
+  height: 22px;
+  border: 0;
+  border-radius: 999px;
+  background:
+    linear-gradient(90deg, transparent 0 20%, rgba(35, 96, 91, 0.72) 20% 32%, transparent 32% 44%, rgba(35, 96, 91, 0.72) 44% 56%, transparent 56% 68%, rgba(35, 96, 91, 0.72) 68% 80%, transparent 80%),
+    rgba(255, 255, 255, 0.86);
+  box-shadow: 0 8px 18px rgba(24, 34, 31, 0.15);
+  cursor: ns-resize;
+}
+
+.node-resize-handle:hover {
+  background:
+    linear-gradient(90deg, transparent 0 20%, rgba(0, 108, 103, 0.88) 20% 32%, transparent 32% 44%, rgba(0, 108, 103, 0.88) 44% 56%, transparent 56% 68%, rgba(0, 108, 103, 0.88) 68% 80%, transparent 80%),
+    rgba(232, 244, 239, 0.96);
+}
+
 .state-node.selected,
 .any-node.selected {
   border-color: var(--accent);
