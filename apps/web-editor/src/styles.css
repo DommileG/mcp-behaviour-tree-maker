@@ -1,16 +1,16 @@
 :root {
-  --bg: #eef2ee;
-  --panel: #fbfcf8;
-  --panel-2: #f1f5ef;
-  --ink: #18221f;
-  --muted: #65716b;
-  --line: #d5ddd3;
-  --accent: #006c67;
-  --accent-2: #c2573f;
-  --accent-soft: #dfeeed;
-  --code: #121817;
-  --code-ink: #dfe8e2;
-  --shadow: 0 16px 42px rgba(24, 34, 31, 0.12);
+  --bg: #f5f4ed;
+  --panel: #faf9f5;
+  --panel-2: #f0eee6;
+  --ink: #141413;
+  --muted: #5e5d59;
+  --line: #e8e6dc;
+  --accent: #c96442;
+  --accent-2: #d97757;
+  --accent-soft: rgba(201, 100, 66, 0.12);
+  --code: #30302e;
+  --code-ink: #faf9f5;
+  --shadow: 0 0 0 1px rgba(240, 238, 230, 0.9), 0 4px 24px rgba(20, 20, 19, 0.05);
 }
 
 * {
@@ -182,9 +182,9 @@ textarea {
 
 .react-flow {
   background:
-    linear-gradient(90deg, rgba(24, 34, 31, 0.05) 1px, transparent 1px),
-    linear-gradient(rgba(24, 34, 31, 0.05) 1px, transparent 1px),
-    #f7faf4;
+    linear-gradient(90deg, rgba(20, 20, 19, 0.035) 1px, transparent 1px),
+    linear-gradient(rgba(20, 20, 19, 0.032) 1px, transparent 1px),
+    #f5f4ed;
   background-size: 22px 22px;
 }
 
@@ -208,7 +208,7 @@ textarea {
   border: 3px solid var(--line);
   border-radius: 24px;
   background: #fff;
-  box-shadow: 0 36px 84px rgba(24, 34, 31, 0.14);
+  box-shadow: 0 0 0 1px rgba(240, 238, 230, 0.9), 0 18px 54px rgba(20, 20, 19, 0.08);
   overflow: visible;
   transform: translateZ(0);
 }
@@ -232,20 +232,20 @@ textarea {
   background:
     linear-gradient(90deg, transparent 0 20%, rgba(35, 96, 91, 0.72) 20% 32%, transparent 32% 44%, rgba(35, 96, 91, 0.72) 44% 56%, transparent 56% 68%, rgba(35, 96, 91, 0.72) 68% 80%, transparent 80%),
     rgba(255, 255, 255, 0.86);
-  box-shadow: 0 8px 18px rgba(24, 34, 31, 0.15);
+  box-shadow: 0 8px 18px rgba(20, 20, 19, 0.12);
   cursor: ns-resize;
 }
 
 .node-resize-handle:hover {
   background:
-    linear-gradient(90deg, transparent 0 20%, rgba(0, 108, 103, 0.88) 20% 32%, transparent 32% 44%, rgba(0, 108, 103, 0.88) 44% 56%, transparent 56% 68%, rgba(0, 108, 103, 0.88) 68% 80%, transparent 80%),
+    linear-gradient(90deg, transparent 0 20%, rgba(201, 100, 66, 0.88) 20% 32%, transparent 32% 44%, rgba(201, 100, 66, 0.88) 44% 56%, transparent 56% 68%, rgba(201, 100, 66, 0.88) 68% 80%, transparent 80%),
     rgba(232, 244, 239, 0.96);
 }
 
 .state-node.selected,
 .any-node.selected {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(0, 108, 103, 0.18), 0 18px 38px rgba(24, 34, 31, 0.16);
+  box-shadow: 0 0 0 3px rgba(201, 100, 66, 0.18), 0 18px 38px rgba(20, 20, 19, 0.12);
 }
 
 .state-main {
@@ -439,8 +439,8 @@ textarea {
   border-right: 3px solid var(--line);
   border-radius: 24px 0 0 24px;
   background:
-    linear-gradient(180deg, rgba(0, 108, 103, 0.12), rgba(0, 108, 103, 0.03)),
-    #edf6f3;
+    linear-gradient(180deg, rgba(201, 100, 66, 0.14), rgba(201, 100, 66, 0.04)),
+    #faf9f5;
 }
 
 .target-rail span {
@@ -478,7 +478,7 @@ textarea {
   border: 3px solid #cfdad0;
   border-radius: 24px;
   background: #fff;
-  box-shadow: 0 24px 54px rgba(24, 34, 31, 0.08);
+  box-shadow: 0 24px 54px rgba(20, 20, 19, 0.06);
   transition:
     margin 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
     transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
@@ -509,12 +509,12 @@ textarea {
 
 .transition-drop-slot {
   height: 120px;
-  border: 3px dashed rgba(0, 108, 103, 0.36);
+  border: 3px dashed rgba(201, 100, 66, 0.34);
   border-radius: 24px;
   background:
-    linear-gradient(90deg, transparent, rgba(0, 108, 103, 0.18), transparent),
-    rgba(223, 238, 237, 0.6);
-  box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.42), 0 24px 54px rgba(0, 108, 103, 0.1);
+    linear-gradient(90deg, transparent, rgba(201, 100, 66, 0.18), transparent),
+    rgba(232, 230, 220, 0.58);
+  box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.42), 0 24px 54px rgba(201, 100, 66, 0.1);
   animation: slotPulse 900ms ease-in-out infinite alternate;
 }
 
@@ -708,7 +708,7 @@ textarea {
   border-right: 0;
   border-radius: 0 0 0 12px;
   background: rgba(251, 252, 248, 0.96);
-  box-shadow: -12px 16px 32px rgba(24, 34, 31, 0.14);
+  box-shadow: -12px 16px 32px rgba(20, 20, 19, 0.1);
   overflow: hidden;
   backdrop-filter: blur(12px);
 }
@@ -875,7 +875,7 @@ textarea {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: rgba(251, 252, 248, 0.98);
-  box-shadow: 0 18px 44px rgba(24, 34, 31, 0.2);
+  box-shadow: 0 18px 44px rgba(20, 20, 19, 0.16);
 }
 
 .context-menu button {
@@ -1347,4 +1347,124 @@ select:focus {
     scroll-behavior: auto !important;
     transition-duration: 0.001ms !important;
   }
+}
+
+/* Final Claude-like palette consolidation */
+:root {
+  --bg: #f5f4ed;
+  --panel: #faf9f5;
+  --panel-2: #f0eee6;
+  --ink: #141413;
+  --muted: #5e5d59;
+  --line: #e8e6dc;
+  --accent: #c96442;
+  --accent-2: #d97757;
+  --accent-soft: rgba(201, 100, 66, 0.12);
+  --code: #30302e;
+  --code-ink: #faf9f5;
+  --shadow: 0 0 0 1px rgba(240, 238, 230, 0.9), 0 4px 24px rgba(20, 20, 19, 0.05);
+}
+
+.react-flow {
+  background:
+    linear-gradient(90deg, rgba(20, 20, 19, 0.035) 1px, transparent 1px),
+    linear-gradient(rgba(20, 20, 19, 0.032) 1px, transparent 1px),
+    radial-gradient(circle at 20% 12%, rgba(201, 100, 66, 0.08), transparent 34%),
+    var(--paper) !important;
+  background-size: 22px 22px, 22px 22px, auto, auto;
+}
+
+.panel,
+.right-pane,
+.canvas-pane,
+.side-section,
+.state-editor,
+.transition-editor,
+.contact-picker,
+.contact-card,
+.transition-tag {
+  background: var(--ivory) !important;
+  border-color: var(--border-warm) !important;
+}
+
+.state-header,
+.transition-rail,
+.section-toggle,
+.output-toolbar {
+  background:
+    linear-gradient(180deg, rgba(250, 249, 245, 0.96), rgba(240, 238, 230, 0.88)),
+    var(--panel-2) !important;
+  border-color: var(--border-warm) !important;
+}
+
+.target-rail {
+  background:
+    radial-gradient(circle at 50% 16%, rgba(201, 100, 66, 0.18), transparent 46%),
+    linear-gradient(180deg, rgba(250, 249, 245, 0.94), rgba(232, 230, 220, 0.72)) !important;
+  border-color: var(--border-warm) !important;
+}
+
+.any-node {
+  background:
+    linear-gradient(180deg, rgba(255, 246, 241, 0.94), rgba(250, 249, 245, 0.94)),
+    var(--ivory) !important;
+  border-color: rgba(201, 100, 66, 0.48) !important;
+}
+
+.contact-option,
+.drag-grip:hover,
+.context-menu button:hover,
+.floating-panel-tabs button:hover {
+  background: rgba(201, 100, 66, 0.1) !important;
+}
+
+.segmented button.active {
+  background: var(--accent) !important;
+  border-color: var(--accent) !important;
+  color: var(--ivory) !important;
+}
+
+.contact-badge.external,
+.contact-badge.internal {
+  background: rgba(232, 230, 220, 0.72) !important;
+  border-color: rgba(201, 100, 66, 0.24) !important;
+  color: #4d4c48 !important;
+}
+
+.react-flow__edge.global-edge .react-flow__edge-path {
+  stroke: var(--accent-2) !important;
+}
+
+.react-flow__edge-path,
+.flow-handle,
+.any-node .flow-handle {
+  stroke: var(--accent);
+  background: var(--accent) !important;
+}
+
+.flow-handle:hover {
+  background: var(--accent-2) !important;
+  box-shadow: 0 0 0 9px rgba(201, 100, 66, 0.14), 0 0 0 1px rgba(201, 100, 66, 0.44);
+}
+
+.flow-handle.in:hover,
+.flow-handle.in.target-port:hover {
+  transform: translate(-50%, -50%) scale(1.12) !important;
+}
+
+.flow-handle.out:hover,
+.transition-port:hover {
+  transform: translate(50%, -50%) scale(1.12) !important;
+}
+
+.transition-tag:hover {
+  transform: scale(1.01) !important;
+}
+
+.transition-tag.dragging {
+  transform: scale(0.985) !important;
+}
+
+.node-resize-handle:hover {
+  transform: scale(1.04);
 }
