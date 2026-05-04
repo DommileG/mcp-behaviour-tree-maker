@@ -88,12 +88,6 @@ API:   http://127.0.0.1:8787
 /path/to/mcp-behaviour-tree-maker/scripts/bind-ai-tools-mcp.zsh
 ```
 
-例如当前仓库路径为：
-
-```zsh
-/Users/ethollwa/Desktop/02_Develop/mcp-behaviour-tree-maker/scripts/bind-ai-tools-mcp.zsh
-```
-
 该脚本会在 Unity 项目中生成：
 
 ```text
