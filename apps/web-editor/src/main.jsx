@@ -2633,12 +2633,18 @@ function App() {
   }, [commitSpec, spec]);
 
   const deleteContact = useCallback((contactId) => {
+    const removeContactReference = (items = []) => items.filter((id) => normalizeContactId(id) !== contactId);
     const nextSpec = {
       ...spec,
       contacts: (spec.contacts || []).filter((contact) => contact.id !== contactId),
+      states: spec.states.map((state) => ({
+        ...state,
+        requiredData: removeContactReference(state.requiredData || []),
+      })),
       transitions: spec.transitions.map((transition) => ({
         ...transition,
-        requiredContacts: (transition.requiredContacts || []).filter((id) => id !== contactId),
+        requiredContacts: removeContactReference(transition.requiredContacts || []),
+        requiredData: removeContactReference(transition.requiredData || []),
       })),
     };
     commitSpec(nextSpec);
