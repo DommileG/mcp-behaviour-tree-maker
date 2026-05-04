@@ -238,7 +238,7 @@ const defaultSpec = {
       to: 'dead',
       condition: '敌人生命值小于等于 0。',
       requiredData: ['health'],
-      priority: 100,
+      priority: 9999,
       codexNotes: '这是全局高优先级转换。',
     },
   ],
@@ -1509,7 +1509,9 @@ function deriveTransitionPriorities(spec) {
 
   Object.values(groups).forEach((transitions) => {
     transitions.forEach((transition, index) => {
-      transition.priority = (transitions.length - index) * 10;
+      transition.priority = transition.from === '*' && transition.to === 'dead'
+        ? 9999
+        : (transitions.length - index) * 10;
     });
   });
 
@@ -1873,7 +1875,7 @@ function TransitionDropSlot() {
   return <div className="transition-drop-slot" />;
 }
 
-function TransitionList({ transitions, stateOptions, contacts, onUpdate, onDelete, onReorder, className = '' }) {
+function TransitionList({ ownerId, transitions, stateOptions, contacts, onUpdate, onDelete, onMove, className = '' }) {
   const [draggingId, setDraggingId] = useState('');
   const [dropIndex, setDropIndex] = useState(null);
   const sortableTransitions = transitions.filter((transition) => transition.id !== draggingId);
@@ -1922,25 +1924,26 @@ function TransitionList({ transitions, stateOptions, contacts, onUpdate, onDelet
     const insertIndex = dropIndex ?? sortableTransitions.length;
 
     if (!sortableTransitions.length) {
+      onMove?.(draggedId, ownerId, null, 'after');
       setDropIndex(null);
       setDraggingId('');
       return;
     }
 
     if (insertIndex <= 0) {
-      onReorder?.(draggedId, sortableTransitions[0].id, 'before');
+      onMove?.(draggedId, ownerId, sortableTransitions[0].id, 'before');
     } else if (insertIndex >= sortableTransitions.length) {
-      onReorder?.(draggedId, sortableTransitions[sortableTransitions.length - 1].id, 'after');
+      onMove?.(draggedId, ownerId, sortableTransitions[sortableTransitions.length - 1].id, 'after');
     } else {
-      onReorder?.(draggedId, sortableTransitions[insertIndex].id, 'before');
+      onMove?.(draggedId, ownerId, sortableTransitions[insertIndex].id, 'before');
     }
 
     setDropIndex(null);
     setDraggingId('');
-  }, [dropIndex, onReorder, sortableTransitions]);
+  }, [dropIndex, onMove, ownerId, sortableTransitions]);
 
   return (
-    <div className={`transition-list ${className}`} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
+    <div className={`transition-list ${className} ${dropIndex !== null ? 'drop-active' : ''}`} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
       {transitions.length ? transitions.map((transition) => {
         const currentSortableIndex = transition.id === draggingId ? null : sortableCursor++;
 
@@ -2059,12 +2062,13 @@ function StateNode({ data, selected }) {
           </button>
         </div>
         <TransitionList
+          ownerId={state.id}
           transitions={outgoingTransitions}
           stateOptions={data.stateOptions || []}
           contacts={data.contacts || []}
           onUpdate={data.onUpdateTransition}
           onDelete={data.onDeleteTransition}
-          onReorder={data.onReorderTransition}
+          onMove={data.onMoveTransition}
         />
       </section>
 
@@ -2091,13 +2095,14 @@ function AnyNode({ selected, data }) {
         <p>全局转换源</p>
       </div>
       <TransitionList
+        ownerId={anyNodeId}
         className={`global-list nodrag${selectedWheelClass}`}
         transitions={outgoingTransitions}
         stateOptions={data.stateOptions || []}
         contacts={data.contacts || []}
         onUpdate={data.onUpdateTransition}
         onDelete={data.onDeleteTransition}
-        onReorder={data.onReorderTransition}
+        onMove={data.onMoveTransition}
       />
     </div>
   );
@@ -3060,15 +3065,54 @@ function App() {
     commitSpec(nextSpec);
   }, [commitSpec, spec]);
 
+  const moveTransition = useCallback((draggedId, ownerId, targetId, placement) => {
+    const draggedTransition = spec.transitions.find((transition) => transition.id === draggedId);
+
+    if (!draggedTransition || !ownerId) {
+      return;
+    }
+
+    const nextFrom = ownerId === anyNodeId ? '*' : ownerId;
+    const movedTransition = {
+      ...draggedTransition,
+      from: nextFrom,
+    };
+    const withoutDragged = spec.transitions.filter((transition) => transition.id !== draggedId);
+    const targetIndex = targetId
+      ? withoutDragged.findIndex((transition) => transition.id === targetId)
+      : -1;
+    let insertIndex = withoutDragged.length;
+
+    if (targetIndex >= 0) {
+      insertIndex = placement === 'after' ? targetIndex + 1 : targetIndex;
+    } else {
+      const lastOwnerIndex = withoutDragged.reduce((lastIndex, transition, index) => (
+        transition.from === nextFrom ? index : lastIndex
+      ), -1);
+      insertIndex = lastOwnerIndex >= 0 ? lastOwnerIndex + 1 : withoutDragged.length;
+    }
+
+    const nextTransitions = [
+      ...withoutDragged.slice(0, insertIndex),
+      movedTransition,
+      ...withoutDragged.slice(insertIndex),
+    ];
+
+    commitSpec({
+      ...spec,
+      transitions: nextTransitions,
+    });
+  }, [commitSpec, spec]);
+
   const nodeHandlers = useMemo(() => ({
     onUpdateState: updateStateById,
     onUpdateTransition: updateTransitionById,
     onDeleteTransition: deleteTransition,
     onCreateTransition: createTransition,
-    onReorderTransition: reorderTransition,
+    onMoveTransition: moveTransition,
     onResizeState: resizeStateById,
     getZoom: () => flowInstance?.getZoom?.() || 1,
-  }), [createTransition, deleteTransition, flowInstance, reorderTransition, resizeStateById, updateStateById, updateTransitionById]);
+  }), [createTransition, deleteTransition, flowInstance, moveTransition, resizeStateById, updateStateById, updateTransitionById]);
 
   useEffect(() => {
     setNodes(specToNodes(spec, nodeHandlers));
