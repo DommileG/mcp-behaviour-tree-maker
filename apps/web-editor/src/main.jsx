@@ -68,7 +68,7 @@ const defaultSpec = {
       'generated 文件可以重复覆盖；user partial 文件如果已存在，不要覆盖用户已有方法体。',
       '不要每帧硬编码查找 Player。',
       '优先使用已有组件和接口。',
-      '不要为这个导出再生成 IAiAction / IAiCondition 组件层，除非现有项目强制要求。',
+      '不要为这个导出再生成 StateMachineRunner / IAiAction / IAiCondition 组件层，除非现有项目强制要求。',
     ],
   },
   contacts: [
@@ -327,6 +327,88 @@ function formatUserFileList(codegen) {
       return `- \`${userFile.file}\`: ${label}; state methods: ${stateMethods}; transition predicates: ${transitionMethods}`;
     })
     .join('\n') || '- 无';
+}
+
+function buildSpiderStyleContract(codegen) {
+  const className = codegen.className || '';
+  const namespace = codegen.namespace || '';
+  const userFileOwnership = (codegen.userFiles || []).map((userFile) => {
+    const label = userFile.stateId ? `state \`${userFile.stateId}\`` : 'global Any State transitions';
+    const stateMethods = (userFile.stateMethods || []).map((method) => `\`${method}\``).join(', ') || 'none';
+    const transitionMethods = (userFile.transitionMethods || []).map((method) => `\`${method}\``).join(', ') || 'none';
+    return `- \`${userFile.file}\` owns ${label}; state methods: ${stateMethods}; transition predicates: ${transitionMethods}`;
+  }).join('\n') || '- 无';
+  const stateSignatures = (codegen.states || []).map((state) => `- In \`${state.userFile || ''}\`:
+  - \`private void ${state.enterMethod}()\`
+  - \`private void ${state.tickMethod}(float deltaTime)\`
+  - \`private void ${state.exitMethod}()\``).join('\n') || '- 无';
+  const transitionSignatures = (codegen.transitions || []).map((transition) => `- In \`${transition.userFile || ''}\`: \`private bool ${transition.conditionMethod}()\` for \`${transition.from}\` -> \`${transition.to}\`, priority ${transition.priority}`).join('\n') || '- 无';
+
+  return `## Required C# Shape
+
+Use the Spider sample style: one generated flow-control partial plus multiple user partial files sharing the same class.
+
+Generated flow file:
+- Exact file: \`${codegen.generatedFile}\`
+- Exact type: \`${namespace}.${className}\`
+- Inherits \`UnityEngine.MonoBehaviour\`.
+- Uses \`public partial class\`, not nested state classes.
+- May be overwritten on every graph export.
+- Contains only deterministic flow plumbing: state IDs, start state, current state, elapsed time, Tick, transition registration, priority selection, state switching, and calls into user methods.
+- Must not contain gameplay behavior such as movement, damage, animation, target lookup, or random movement decisions.
+- Should expose \`CurrentStateId\`, \`StateElapsedSeconds\`, and \`Owner => gameObject\`.
+- Should declare \`partial void OnStateMachineAwake();\` and call it from \`Awake()\` before initialization.
+- Start state must be \`${codegen.startState}\`.
+- Use \`Mathf.Max(0f, deltaTime)\` before adding elapsed time.
+- Evaluate global \`from: "*"\` transitions before state Tick and again after state Tick.
+- Evaluate current-state transitions after state Tick, choosing the highest priority passing transition.
+- \`SetState(string stateId)\` should ignore empty, same, or unknown state IDs.
+
+Generated flow skeleton:
+
+\`\`\`csharp
+using System;
+using UnityEngine;
+
+namespace ${namespace}
+{
+    [DisallowMultipleComponent]
+    public partial class ${className} : MonoBehaviour
+    {
+        // public const string <StatePrefix>StateId = "<state_id>";
+        // private const string StartStateId = <StartStatePrefix>StateId;
+        // private TransitionDefinition[] _transitions;
+        // partial void OnStateMachineAwake();
+        // public string CurrentStateId { get; private set; }
+        // public float StateElapsedSeconds { get; private set; }
+        // public GameObject Owner => gameObject;
+        // Awake -> OnStateMachineAwake -> InitializeStateMachine
+        // Update -> Tick(Time.deltaTime)
+        // Tick -> global transitions -> state tick -> global transitions -> current-state transitions
+        // Enter/Tick/Exit switch statements call user partial methods.
+    }
+}
+\`\`\`
+
+User partial files:
+- Use the exact files listed in \`codegen.userFiles\`; do not merge them into one user file.
+- Every user file must declare the same namespace \`${namespace}\` and \`public partial class ${className}\`.
+- State files contain that state card's \`Enter*\`, \`Tick*(float deltaTime)\`, \`Exit*\`, and outgoing \`Can*\` transition predicates.
+- The shared/base user partial may hold serialized references and helper properties used by several state files.
+- If a user file already exists, preserve existing method bodies. Only add missing methods, fields, or helpers needed by the new graph.
+- Do not edit generated flow code by hand inside user files.
+
+User file ownership:
+
+${userFileOwnership}
+
+Required state method signatures:
+
+${stateSignatures}
+
+Required transition predicate signatures:
+
+${transitionSignatures}`;
 }
 
 function getNodeWidthByType(nodeType) {
@@ -1699,7 +1781,8 @@ User implementation layer:
 - Any State / global transition predicates belong in the \`AnyState\` user partial file.
 - If a user file already exists, preserve existing method bodies and only add missing methods.
 
-Do not generate a separate IAiAction / IAiCondition component layer for this export unless the target Unity project already requires that pattern.
+Do not generate a separate \`StateMachineRunner\`, \`IStateMachineDefinitionProvider\`, \`IAiAction\`, or \`IAiCondition\` layer for this export unless the target Unity project already requires that pattern.
+Default to the direct Spider-style partial \`MonoBehaviour\` implementation.
 
 Generated context exposed to user methods:
 - \`CurrentStateId\`
@@ -1717,6 +1800,8 @@ ${stateMethods}
 Required user transition methods:
 
 ${transitionMethods}
+
+${buildSpiderStyleContract(codegen)}
 
 ## Required Project Scan
 

@@ -420,6 +420,110 @@ def export_spec(project: dict[str, Any]) -> dict[str, Any]:
     return compact(spec)
 
 
+def build_spider_style_contract_lines(codegen: dict[str, Any]) -> list[str]:
+    class_name = codegen.get("className", "")
+    namespace = codegen.get("namespace", "")
+    generated_file = codegen.get("generatedFile", "")
+    start_state = codegen.get("startState", "")
+    state_methods = codegen.get("states", [])
+    transition_methods = codegen.get("transitions", [])
+    user_files = codegen.get("userFiles", [])
+
+    lines: list[str] = [
+        "## Required C# Shape",
+        "",
+        "Use the Spider sample style: one generated flow-control partial plus multiple user partial files sharing the same class.",
+        "",
+        "Generated flow file:",
+        f"- Exact file: `{generated_file}`",
+        f"- Exact type: `{namespace}.{class_name}`",
+        "- Inherits `UnityEngine.MonoBehaviour`.",
+        "- Uses `public partial class`, not nested state classes.",
+        "- May be overwritten on every graph export.",
+        "- Contains only deterministic flow plumbing: state IDs, start state, current state, elapsed time, Tick, transition registration, priority selection, state switching, and calls into user methods.",
+        "- Must not contain gameplay behavior such as movement, damage, animation, target lookup, or random movement decisions.",
+        "- Should expose `CurrentStateId`, `StateElapsedSeconds`, and `Owner => gameObject`.",
+        "- Should declare `partial void OnStateMachineAwake();` and call it from `Awake()` before initialization.",
+        f"- Start state must be `{start_state}`.",
+        "- Use `Mathf.Max(0f, deltaTime)` before adding elapsed time.",
+        "- Evaluate global `from: \"*\"` transitions before state Tick and again after state Tick.",
+        "- Evaluate current-state transitions after state Tick, choosing the highest priority passing transition.",
+        "- `SetState(string stateId)` should ignore empty, same, or unknown state IDs.",
+        "",
+        "Generated flow skeleton:",
+        "",
+        "```csharp",
+        "using System;",
+        "using UnityEngine;",
+        "",
+        f"namespace {namespace}",
+        "{",
+        "    [DisallowMultipleComponent]",
+        f"    public partial class {class_name} : MonoBehaviour",
+        "    {",
+        "        // public const string <StatePrefix>StateId = \"<state_id>\";",
+        "        // private const string StartStateId = <StartStatePrefix>StateId;",
+        "        // private TransitionDefinition[] _transitions;",
+        "        // partial void OnStateMachineAwake();",
+        "        // public string CurrentStateId { get; private set; }",
+        "        // public float StateElapsedSeconds { get; private set; }",
+        "        // public GameObject Owner => gameObject;",
+        "        // Awake -> OnStateMachineAwake -> InitializeStateMachine",
+        "        // Update -> Tick(Time.deltaTime)",
+        "        // Tick -> global transitions -> state tick -> global transitions -> current-state transitions",
+        "        // Enter/Tick/Exit switch statements call user partial methods.",
+        "    }",
+        "}",
+        "```",
+        "",
+        "User partial files:",
+        "- Use the exact files listed in `codegen.userFiles`; do not merge them into one user file.",
+        f"- Every user file must declare the same namespace `{namespace}` and `public partial class {class_name}`.",
+        "- State files contain that state card's `Enter*`, `Tick*(float deltaTime)`, `Exit*`, and outgoing `Can*` transition predicates.",
+        "- The shared/base user partial may hold serialized references and helper properties used by several state files.",
+        "- If a user file already exists, preserve existing method bodies. Only add missing methods, fields, or helpers needed by the new graph.",
+        "- Do not edit generated flow code by hand inside user files.",
+        "",
+    ]
+
+    if user_files:
+        lines.extend(["User file ownership:", ""])
+        for user_file in user_files:
+            label = f"state `{user_file.get('stateId')}`" if user_file.get("stateId") else "global Any State transitions"
+            state_methods_text = ", ".join(f"`{method}`" for method in user_file.get("stateMethods", [])) or "none"
+            transition_methods_text = ", ".join(f"`{method}`" for method in user_file.get("transitionMethods", [])) or "none"
+            lines.append(
+                f"- `{user_file.get('file')}` owns {label}; state methods: {state_methods_text}; "
+                f"transition predicates: {transition_methods_text}"
+            )
+        lines.append("")
+
+    if state_methods:
+        lines.extend(["Required state method signatures:", ""])
+        for state in state_methods:
+            lines.extend(
+                [
+                    f"- In `{state.get('userFile', '')}`:",
+                    f"  - `private void {state.get('enterMethod')}()`",
+                    f"  - `private void {state.get('tickMethod')}(float deltaTime)`",
+                    f"  - `private void {state.get('exitMethod')}()`",
+                ]
+            )
+        lines.append("")
+
+    if transition_methods:
+        lines.extend(["Required transition predicate signatures:", ""])
+        for transition in transition_methods:
+            lines.append(
+                f"- In `{transition.get('userFile', '')}`: "
+                f"`private bool {transition.get('conditionMethod')}()` for "
+                f"`{transition.get('from')}` -> `{transition.get('to')}`, priority {transition.get('priority')}"
+            )
+        lines.append("")
+
+    return lines
+
+
 def generate_prompt(project: dict[str, Any]) -> str:
     spec = export_spec(project)
     task = spec.get("task", {})
@@ -467,7 +571,8 @@ def generate_prompt(project: dict[str, Any]) -> str:
         "- Any State / global transition predicates belong in the `AnyState` user partial file.",
         "- If a user file already exists, preserve existing method bodies and only add missing methods.",
         "",
-        "Do not generate a separate IAiAction / IAiCondition component layer for this export unless the target Unity project already requires that pattern.",
+        "Do not generate a separate `StateMachineRunner`, `IStateMachineDefinitionProvider`, `IAiAction`, or `IAiCondition` layer for this export unless the target Unity project already requires that pattern.",
+        "Default to the direct Spider-style partial `MonoBehaviour` implementation.",
         "",
         "Generated context exposed to user methods:",
         "- `CurrentStateId`",
@@ -510,6 +615,9 @@ def generate_prompt(project: dict[str, Any]) -> str:
             )
     else:
         lines.append("- 无")
+
+    lines.extend([""])
+    lines.extend(build_spider_style_contract_lines(codegen))
 
     lines.extend(["", "## Required Project Scan", ""])
     lines.extend(f"- {item}" for item in task.get("projectScanHints", []))

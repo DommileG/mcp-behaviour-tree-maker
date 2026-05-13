@@ -20,7 +20,7 @@
       "generated 文件可以重复覆盖；user partial 文件如果已存在，不要覆盖用户已有方法体。",
       "不要每帧硬编码查找 Player。",
       "优先使用已有组件和接口。",
-      "不要为这个导出再生成 IAiAction / IAiCondition 组件层，除非现有项目强制要求。"
+      "不要为这个导出再生成 StateMachineRunner / IAiAction / IAiCondition 组件层，除非现有项目强制要求。"
     ]
   },
   "contacts": [
