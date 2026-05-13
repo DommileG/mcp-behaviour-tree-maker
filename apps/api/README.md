@@ -4,12 +4,18 @@
 
 ## 启动
 
+推荐从仓库根目录直接启动整套本地服务：
+
 ```bash
-cd apps/api
-python -m venv .venv
-source .venv/bin/activate
-pip install -e .
-python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8787
+./run-dev.sh
+```
+
+如果只启动 API，需要让 Python 能找到仓库根目录下的 `state_graph_core`：
+
+```bash
+python3 -m venv apps/api/.venv
+apps/api/.venv/bin/python -m pip install -e apps/api
+PYTHONPATH="$PWD" apps/api/.venv/bin/python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8787 --app-dir apps/api
 ```
 
 ## 核心约定
@@ -38,6 +44,8 @@ documentType: unity-ai-codex-spec
 
 - `* -> dead` 转换优先级为 `9999`
 
+规格处理逻辑由仓库根目录的 `state_graph_core` 统一维护，MCP 也复用同一套实现。
+
 ## API
 
 ```text
@@ -57,4 +65,3 @@ POST /api/project/export-prompt
 ```bash
 AI_STATE_PROJECTS_DIR=/path/to/projects
 ```
-

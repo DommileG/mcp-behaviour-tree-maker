@@ -7,7 +7,6 @@ coverage/
 .mcp-runtime/
 apps/api/.venv/
 apps/mcp-state-graph/.venv/
-mcp-orchestrator/out/
 
 # Local state graph exports
 *.ai-state.json

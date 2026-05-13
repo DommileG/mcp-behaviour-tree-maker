@@ -15,8 +15,9 @@
     "implementationRequirements": [
       "先输出计划修改的文件和原因，等待确认后再改代码。",
       "不要直接重构全项目。",
-      "生成两层 partial class：generated 文件负责流程控制，user 文件负责状态实现和转换判断。",
-      "generated 文件可以重复覆盖；user 文件如果已存在，不要覆盖用户已有方法体。",
+      "生成两层 partial class：generated 文件负责流程控制，user partial 文件按状态卡片拆分。",
+      "每个状态卡片对应一个 user partial .cs，包含该状态的 Enter/Tick/Exit 和从该状态出发的转换判断。",
+      "generated 文件可以重复覆盖；user partial 文件如果已存在，不要覆盖用户已有方法体。",
       "不要每帧硬编码查找 Player。",
       "优先使用已有组件和接口。",
       "不要为这个导出再生成 IAiAction / IAiCondition 组件层，除非现有项目强制要求。"
@@ -95,8 +96,37 @@
     "className": "LoopEnemyStateMachine",
     "startState": "wait_two_seconds",
     "generatedFile": "Assets/Scripts/AI/Generated/LoopEnemyStateMachine.generated.cs",
-    "userFile": "Assets/Scripts/AI/User/LoopEnemyStateMachine.cs",
-    "runtimeModel": "Generated partial owns the state machine loop; user partial owns state behavior and transition predicates.",
+    "userDirectory": "Assets/Scripts/AI/User",
+    "userFilePattern": "LoopEnemyStateMachine.{StateMethodPrefix}.cs",
+    "userFiles": [
+      {
+        "kind": "state",
+        "stateId": "wait_two_seconds",
+        "file": "Assets/Scripts/AI/User/LoopEnemyStateMachine.WaitTwoSeconds.cs",
+        "stateMethods": [
+          "EnterWaitTwoSeconds",
+          "TickWaitTwoSeconds",
+          "ExitWaitTwoSeconds"
+        ],
+        "transitionMethods": [
+          "CanWaitTwoSecondsToMoveChoice"
+        ]
+      },
+      {
+        "kind": "state",
+        "stateId": "move_choice",
+        "file": "Assets/Scripts/AI/User/LoopEnemyStateMachine.MoveChoice.cs",
+        "stateMethods": [
+          "EnterMoveChoice",
+          "TickMoveChoice",
+          "ExitMoveChoice"
+        ],
+        "transitionMethods": [
+          "CanMoveChoiceToWaitTwoSeconds"
+        ]
+      }
+    ],
+    "runtimeModel": "Generated partial owns the state machine loop; user partial files split state behavior and transition predicates by state card.",
     "generatedLayerResponsibilities": [
       "Hold current state id and elapsed seconds for the active state.",
       "Call Enter/Tick/Exit methods on the user partial.",
@@ -105,8 +135,10 @@
       "Expose CurrentStateId and StateElapsedSeconds to the user partial."
     ],
     "userLayerResponsibilities": [
-      "Implement each state Enter/Tick/Exit method.",
-      "Implement each transition condition method as a bool predicate.",
+      "Use the same partial class across all user implementation files.",
+      "Create one user partial file per state card.",
+      "In each state file, implement that state's Enter/Tick/Exit methods and outgoing transition predicates.",
+      "Put global Any State transition predicates in the AnyState user partial file.",
       "Use existing project movement, targeting, random, animation, and data components.",
       "Do not edit the generated file by hand."
     ],
@@ -114,16 +146,24 @@
       {
         "id": "wait_two_seconds",
         "methodPrefix": "WaitTwoSeconds",
+        "userFile": "Assets/Scripts/AI/User/LoopEnemyStateMachine.WaitTwoSeconds.cs",
         "enterMethod": "EnterWaitTwoSeconds",
         "tickMethod": "TickWaitTwoSeconds",
-        "exitMethod": "ExitWaitTwoSeconds"
+        "exitMethod": "ExitWaitTwoSeconds",
+        "transitionMethods": [
+          "CanWaitTwoSecondsToMoveChoice"
+        ]
       },
       {
         "id": "move_choice",
         "methodPrefix": "MoveChoice",
+        "userFile": "Assets/Scripts/AI/User/LoopEnemyStateMachine.MoveChoice.cs",
         "enterMethod": "EnterMoveChoice",
         "tickMethod": "TickMoveChoice",
-        "exitMethod": "ExitMoveChoice"
+        "exitMethod": "ExitMoveChoice",
+        "transitionMethods": [
+          "CanMoveChoiceToWaitTwoSeconds"
+        ]
       }
     ],
     "transitions": [
@@ -132,14 +172,16 @@
         "from": "wait_two_seconds",
         "to": "move_choice",
         "priority": 10,
-        "conditionMethod": "CanWaitTwoSecondsToMoveChoice"
+        "conditionMethod": "CanWaitTwoSecondsToMoveChoice",
+        "userFile": "Assets/Scripts/AI/User/LoopEnemyStateMachine.WaitTwoSeconds.cs"
       },
       {
         "id": "move_choice_to_wait_two_seconds",
         "from": "move_choice",
         "to": "wait_two_seconds",
         "priority": 10,
-        "conditionMethod": "CanMoveChoiceToWaitTwoSeconds"
+        "conditionMethod": "CanMoveChoiceToWaitTwoSeconds",
+        "userFile": "Assets/Scripts/AI/User/LoopEnemyStateMachine.MoveChoice.cs"
       }
     ]
   }

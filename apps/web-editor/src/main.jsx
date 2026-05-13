@@ -63,8 +63,9 @@ const defaultSpec = {
     implementationRequirements: [
       '先输出计划修改的文件和原因，等待确认后再改代码。',
       '不要直接重构全项目。',
-      '生成两层 partial class：generated 文件负责流程控制，user 文件负责状态实现和转换判断。',
-      'generated 文件可以重复覆盖；user 文件如果已存在，不要覆盖用户已有方法体。',
+      '生成两层 partial class：generated 文件负责流程控制，user partial 文件按状态卡片拆分。',
+      '每个状态卡片对应一个 user partial .cs，包含该状态的 Enter/Tick/Exit 和从该状态出发的转换判断。',
+      'generated 文件可以重复覆盖；user partial 文件如果已存在，不要覆盖用户已有方法体。',
       '不要每帧硬编码查找 Player。',
       '优先使用已有组件和接口。',
       '不要为这个导出再生成 IAiAction / IAiCondition 组件层，除非现有项目强制要求。',
@@ -213,17 +214,67 @@ function buildCodegenContract(project, exportedTransitions = null) {
     .filter((transition) => transition.from === '*' || stateIds.has(transition.from))
     .filter((transition) => stateIds.has(transition.to));
   const className = getMachineClassName(project.task || {});
-  const states = (project.states || []).map((state, index) => {
-    const methodPrefix = toPascalCase(state.id || state.name, `State${index + 1}`);
+  const userDirectory = 'Assets/Scripts/AI/User';
+  const statePrefixById = new Map((project.states || []).map((state, index) => [
+    state.id,
+    toPascalCase(state.id || state.name, `State${index + 1}`),
+  ]));
+  const transitionContracts = transitions.map((transition, index) => {
+    const filePrefix = transition.from === '*'
+      ? 'AnyState'
+      : (statePrefixById.get(transition.from) || `Transition${index + 1}`);
+
+    return {
+      id: transition.id,
+      from: transition.from,
+      to: transition.to,
+      priority: transition.priority,
+      conditionMethod: `Can${toPascalCase(transition.id, `Transition${index + 1}`)}`,
+      userFile: `${userDirectory}/${className}.${filePrefix}.cs`,
+    };
+  });
+  const transitionsByFrom = transitionContracts.reduce((groups, transition) => {
+    if (!groups.has(transition.from)) {
+      groups.set(transition.from, []);
+    }
+    groups.get(transition.from).push(transition);
+    return groups;
+  }, new Map());
+  const userFiles = [];
+  const states = (project.states || []).map((state) => {
+    const methodPrefix = statePrefixById.get(state.id) || 'State';
+    const userFile = `${userDirectory}/${className}.${methodPrefix}.cs`;
+    const outgoingTransitions = transitionsByFrom.get(state.id) || [];
+    const stateMethods = [`Enter${methodPrefix}`, `Tick${methodPrefix}`, `Exit${methodPrefix}`];
+    const transitionMethods = outgoingTransitions.map((transition) => transition.conditionMethod);
+
+    userFiles.push({
+      kind: 'state',
+      stateId: state.id,
+      file: userFile,
+      stateMethods,
+      transitionMethods,
+    });
 
     return {
       id: state.id,
       methodPrefix,
+      userFile,
       enterMethod: `Enter${methodPrefix}`,
       tickMethod: `Tick${methodPrefix}`,
       exitMethod: `Exit${methodPrefix}`,
+      transitionMethods,
     };
   });
+  const globalTransitions = transitionsByFrom.get('*') || [];
+
+  if (globalTransitions.length) {
+    userFiles.push({
+      kind: 'globalTransitions',
+      file: `${userDirectory}/${className}.AnyState.cs`,
+      transitionMethods: globalTransitions.map((transition) => transition.conditionMethod),
+    });
+  }
 
   return compactOutput({
     mode: 'two-layer-partial',
@@ -232,8 +283,10 @@ function buildCodegenContract(project, exportedTransitions = null) {
     className,
     startState: project.states?.[0]?.id || '',
     generatedFile: `Assets/Scripts/AI/Generated/${className}.generated.cs`,
-    userFile: `Assets/Scripts/AI/User/${className}.cs`,
-    runtimeModel: 'Generated partial owns the state machine loop; user partial owns state behavior and transition predicates.',
+    userDirectory,
+    userFilePattern: `${className}.{StateMethodPrefix}.cs`,
+    userFiles,
+    runtimeModel: 'Generated partial owns the state machine loop; user partial files split state behavior and transition predicates by state card.',
     generatedLayerResponsibilities: [
       'Hold current state id and elapsed seconds for the active state.',
       'Call Enter/Tick/Exit methods on the user partial.',
@@ -242,31 +295,38 @@ function buildCodegenContract(project, exportedTransitions = null) {
       'Expose CurrentStateId and StateElapsedSeconds to the user partial.',
     ],
     userLayerResponsibilities: [
-      'Implement each state Enter/Tick/Exit method.',
-      'Implement each transition condition method as a bool predicate.',
+      'Use the same partial class across all user implementation files.',
+      'Create one user partial file per state card.',
+      "In each state file, implement that state's Enter/Tick/Exit methods and outgoing transition predicates.",
+      'Put global Any State transition predicates in the AnyState user partial file.',
       'Use existing project movement, targeting, random, animation, and data components.',
       'Do not edit the generated file by hand.',
     ],
     states,
-    transitions: transitions.map((transition, index) => ({
-      id: transition.id,
-      from: transition.from,
-      to: transition.to,
-      priority: transition.priority,
-      conditionMethod: `Can${toPascalCase(transition.id, `Transition${index + 1}`)}`,
-    })),
+    transitions: transitionContracts,
   });
 }
 
 function formatMethodList(codegen) {
   const stateMethods = (codegen.states || [])
-    .map((state) => `- State \`${state.id}\`: \`${state.enterMethod}()\`, \`${state.tickMethod}(float deltaTime)\`, \`${state.exitMethod}()\``)
+    .map((state) => `- State \`${state.id}\` in \`${state.userFile || ''}\`: \`${state.enterMethod}()\`, \`${state.tickMethod}(float deltaTime)\`, \`${state.exitMethod}()\``)
     .join('\n') || '- 无';
   const transitionMethods = (codegen.transitions || [])
-    .map((transition) => `- Transition \`${transition.id}\`: \`${transition.conditionMethod}()\` returns bool; ${transition.from} -> ${transition.to}; priority ${transition.priority}`)
+    .map((transition) => `- Transition \`${transition.id}\`: \`${transition.conditionMethod}()\` returns bool; ${transition.from} -> ${transition.to}; priority ${transition.priority}; file \`${transition.userFile || ''}\``)
     .join('\n') || '- 无';
 
   return { stateMethods, transitionMethods };
+}
+
+function formatUserFileList(codegen) {
+  return (codegen.userFiles || [])
+    .map((userFile) => {
+      const label = userFile.stateId ? `State \`${userFile.stateId}\`` : 'Global / Any State transitions';
+      const stateMethods = (userFile.stateMethods || []).map((method) => `\`${method}\``).join(', ') || 'none';
+      const transitionMethods = (userFile.transitionMethods || []).map((method) => `\`${method}\``).join(', ') || 'none';
+      return `- \`${userFile.file}\`: ${label}; state methods: ${stateMethods}; transition predicates: ${transitionMethods}`;
+    })
+    .join('\n') || '- 无';
 }
 
 function getNodeWidthByType(nodeType) {
@@ -1567,6 +1627,7 @@ function buildPrompt(spec) {
   const outputSpec = buildAiSpec(spec);
   const codegen = outputSpec.codegen || buildCodegenContract(outputSpec, outputSpec.transitions || []);
   const { stateMethods, transitionMethods } = formatMethodList(codegen);
+  const userFileList = formatUserFileList(codegen);
   const externalContacts = (outputSpec.contacts || []).filter((contact) => contact.group !== 'internal');
   const internalContacts = (outputSpec.contacts || []).filter((contact) => contact.group === 'internal');
   const formatContacts = (contacts) => contacts.length
@@ -1630,10 +1691,13 @@ Generated layer:
 - This file is safe to overwrite from the graph.
 
 User implementation layer:
-- File: \`${codegen.userFile}\`
-- Same partial class: \`${codegen.className}\`
-- The user layer owns only state behavior and transition predicates.
-- If this file already exists, preserve existing method bodies and only add missing methods.
+- Directory: \`${codegen.userDirectory}\`
+- File pattern: \`${codegen.userFilePattern}\`
+- Same partial class in every user file: \`${codegen.className}\`
+- One state card maps to one user partial \`.cs\` file.
+- Each state file owns that state's Enter/Tick/Exit methods and outgoing transition predicates.
+- Any State / global transition predicates belong in the \`AnyState\` user partial file.
+- If a user file already exists, preserve existing method bodies and only add missing methods.
 
 Do not generate a separate IAiAction / IAiCondition component layer for this export unless the target Unity project already requires that pattern.
 
@@ -1641,6 +1705,10 @@ Generated context exposed to user methods:
 - \`CurrentStateId\`
 - \`StateElapsedSeconds\`
 - \`Owner\` / current GameObject reference if available
+
+Required user partial files:
+
+${userFileList}
 
 Required user state methods:
 
@@ -1679,7 +1747,9 @@ ${listText(spec.task.implementationRequirements)}
 - Before editing, inspect the existing Unity project structure and report planned file changes.
 - Prefer existing project conventions and movement/targeting services over new abstractions.
 - Generate the overwriteable flow-control partial in \`${codegen.generatedFile}\`.
-- Create or update the user partial in \`${codegen.userFile}\` without overwriting existing user method bodies.
+- Create or update the user partial files listed in \`codegen.userFiles\` without overwriting existing user method bodies.
+- Keep each state card's behavior and outgoing transition predicates in that state's user partial file.
+- Keep Any State / global transition predicates in the \`AnyState\` user partial file.
 - The generated layer should call user methods directly; users only implement state methods and transition bool methods.
 - Keep state behavior readable and isolated.
 - Do not make broad unrelated refactors.

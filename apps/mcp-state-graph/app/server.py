@@ -2,16 +2,22 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
+from state_graph_core import (
+    PROJECT_EXTENSION,
+    PROJECT_ID_PATTERN,
+    compact,
+    export_spec,
+    generate_prompt,
+    normalize_id,
+    normalize_project,
+    validate_basic,
+)
 
-PROJECT_EXTENSION = ".ai-state-project.json"
-ID_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-PROJECT_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 DEFAULT_SEARCH_TERMS = ["Enemy", "Creature", "StateMachine", "Animator", "Movement", "Health"]
 
 mcp = FastMCP("unity_ai_state_graph")
@@ -33,200 +39,6 @@ def default_unity_project_path() -> Path:
     if configured:
         return Path(configured).expanduser().resolve()
     return repo_root() / "unity"
-
-
-def compact(value: Any) -> Any:
-    if isinstance(value, dict):
-        result: dict[str, Any] = {}
-        for key, item in value.items():
-            cleaned = compact(item)
-            if cleaned in ("", None, [], {}):
-                continue
-            result[key] = cleaned
-        return result
-    if isinstance(value, list):
-        return [item for item in (compact(item) for item in value) if item not in ("", None, [], {})]
-    if isinstance(value, str):
-        return value.strip()
-    return value
-
-
-def as_list(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, list):
-        return value
-    return [value]
-
-
-def as_string_list(value: Any) -> list[str]:
-    return [str(item).strip() for item in as_list(value) if str(item).strip()]
-
-
-def normalize_id(value: Any) -> str:
-    raw = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(value or ""))
-    return re.sub(r"[^a-z0-9_]+", "_", raw.strip().lower()).strip("_")
-
-
-def to_pascal_case(value: Any, fallback: str = "Ai") -> str:
-    words = [word for word in normalize_id(value).split("_") if word]
-    name = "".join(word[:1].upper() + word[1:] for word in words)
-    if not name:
-        return fallback
-    if name[0].isdigit():
-        return f"{fallback}{name}"
-    return name
-
-
-def get_machine_class_name(task: dict[str, Any]) -> str:
-    base_name = to_pascal_case(task.get("targetObject") or task.get("title") or "AiStateMachine", "Ai")
-    return base_name if base_name.endswith("StateMachine") else f"{base_name}StateMachine"
-
-
-def dedupe_by_id(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    order: list[str] = []
-    by_id: dict[str, dict[str, Any]] = {}
-    for item in items:
-        item_id = str(item.get("id", "")).strip()
-        if not item_id:
-            continue
-        if item_id not in by_id:
-            order.append(item_id)
-        by_id[item_id] = item
-    return [by_id[item_id] for item_id in order]
-
-
-def normalize_project(project: dict[str, Any]) -> dict[str, Any]:
-    source = deepcopy(project or {})
-    task = source.get("task") if isinstance(source.get("task"), dict) else {}
-    normalized: dict[str, Any] = {
-        "schemaVersion": str(source.get("schemaVersion") or "1.0.0"),
-        "documentType": "unity-ai-state-project",
-        "task": {
-            "title": str(task.get("title") or ""),
-            "targetObject": str(task.get("targetObject") or ""),
-            "targetModule": str(task.get("targetModule") or ""),
-            "goal": str(task.get("goal") or ""),
-            "projectScanHints": as_string_list(task.get("projectScanHints")),
-            "implementationRequirements": as_string_list(task.get("implementationRequirements")),
-        },
-        "contacts": [],
-        "states": [],
-        "transitions": [],
-    }
-
-    for contact in as_list(source.get("contacts")):
-        if not isinstance(contact, dict):
-            continue
-        normalized["contacts"].append({
-            "id": str(contact.get("id") or "").strip(),
-            "name": str(contact.get("name") or "").strip(),
-            "group": "internal" if contact.get("group") == "internal" else "external",
-            "description": str(contact.get("description") or "").strip(),
-            "returnValue": str(contact.get("returnValue") or "").strip(),
-            "suggestedInterface": str(contact.get("suggestedInterface") or "").strip(),
-        })
-
-    for state in as_list(source.get("states")):
-        if not isinstance(state, dict):
-            continue
-        normalized["states"].append({
-            "id": str(state.get("id") or "").strip(),
-            "name": str(state.get("name") or "").strip(),
-            "purpose": str(state.get("purpose") or "").strip(),
-            "behavior": as_string_list(state.get("behavior")),
-            "codexNotes": str(state.get("codexNotes") or "").strip(),
-        })
-
-    for transition in as_list(source.get("transitions")):
-        if not isinstance(transition, dict):
-            continue
-        from_state = str(transition.get("from") or "").strip()
-        to_state = str(transition.get("to") or "").strip()
-        try:
-            priority = int(transition.get("priority"))
-        except (TypeError, ValueError):
-            priority = 10
-        if from_state == "*" and to_state == "dead":
-            priority = 9999
-        normalized["transitions"].append({
-            "id": str(transition.get("id") or "").strip(),
-            "from": from_state,
-            "to": to_state,
-            "condition": str(transition.get("condition") or "").strip(),
-            "requiredContacts": as_string_list(transition.get("requiredContacts", transition.get("requiredData"))),
-            "priority": priority,
-            "codexNotes": str(transition.get("codexNotes") or "").strip(),
-        })
-
-    if isinstance(source.get("ui"), dict):
-        normalized["ui"] = source["ui"]
-
-    normalized["contacts"] = dedupe_by_id(normalized["contacts"])
-    normalized["states"] = dedupe_by_id(normalized["states"])
-    normalized["transitions"] = dedupe_by_id(normalized["transitions"])
-    return normalized
-
-
-def build_codegen_contract(project: dict[str, Any], transitions: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    normalized = normalize_project(project)
-    state_ids = {state["id"] for state in normalized["states"] if state.get("id")}
-    if transitions is None:
-        transitions = [
-            transition
-            for transition in normalized["transitions"]
-            if transition.get("from")
-            and transition.get("to")
-            and (transition["from"] == "*" or transition["from"] in state_ids)
-            and transition["to"] in state_ids
-        ]
-
-    class_name = get_machine_class_name(normalized["task"])
-    states = []
-    for index, state in enumerate(normalized["states"]):
-        method_prefix = to_pascal_case(state.get("id") or state.get("name"), f"State{index + 1}")
-        states.append({
-            "id": state.get("id", ""),
-            "methodPrefix": method_prefix,
-            "enterMethod": f"Enter{method_prefix}",
-            "tickMethod": f"Tick{method_prefix}",
-            "exitMethod": f"Exit{method_prefix}",
-        })
-
-    return compact({
-        "mode": "two-layer-partial",
-        "language": "unity-csharp",
-        "namespace": "Game.AI.Generated",
-        "className": class_name,
-        "startState": normalized["states"][0]["id"] if normalized["states"] else "",
-        "generatedFile": f"Assets/Scripts/AI/Generated/{class_name}.generated.cs",
-        "userFile": f"Assets/Scripts/AI/User/{class_name}.cs",
-        "runtimeModel": "Generated partial owns the state machine loop; user partial owns state behavior and transition predicates.",
-        "generatedLayerResponsibilities": [
-            "Hold current state id and elapsed seconds for the active state.",
-            "Call Enter/Tick/Exit methods on the user partial.",
-            "Evaluate global transitions first, then current-state transitions by descending priority.",
-            "Change state and reset StateElapsedSeconds when a transition passes.",
-            "Expose CurrentStateId and StateElapsedSeconds to the user partial.",
-        ],
-        "userLayerResponsibilities": [
-            "Implement each state Enter/Tick/Exit method.",
-            "Implement each transition condition method as a bool predicate.",
-            "Use existing project movement, targeting, random, animation, and data components.",
-            "Do not edit the generated file by hand.",
-        ],
-        "states": states,
-        "transitions": [
-            {
-                "id": transition.get("id", ""),
-                "from": transition.get("from", ""),
-                "to": transition.get("to", ""),
-                "priority": transition.get("priority", 10),
-                "conditionMethod": f"Can{to_pascal_case(transition.get('id'), f'Transition{index + 1}')}",
-            }
-            for index, transition in enumerate(transitions)
-        ],
-    })
 
 
 def safe_project_path(project_id: str) -> Path:
@@ -262,169 +74,6 @@ def save_project(project_id: str, project: dict[str, Any]) -> dict[str, Any]:
         json.dump(normalized, file, ensure_ascii=False, indent=2)
         file.write("\n")
     return {"projectId": project_id, "path": str(path), "project": normalized}
-
-
-def export_ai_spec_from_project(project: dict[str, Any]) -> dict[str, Any]:
-    normalized = normalize_project(project)
-    state_ids = {state["id"] for state in normalized["states"] if state.get("id")}
-    transitions = []
-
-    for transition in normalized["transitions"]:
-        if not transition.get("from") or not transition.get("to"):
-            continue
-        if transition["from"] != "*" and transition["from"] not in state_ids:
-            continue
-        if transition["to"] not in state_ids:
-            continue
-        transitions.append(compact({
-            "id": transition["id"],
-            "from": transition["from"],
-            "to": transition["to"],
-            "condition": transition["condition"],
-            "requiredContacts": transition.get("requiredContacts", []),
-            "priority": 9999 if transition["from"] == "*" and transition["to"] == "dead" else transition["priority"],
-            "codexNotes": transition.get("codexNotes", ""),
-        }))
-
-    return compact({
-        "schemaVersion": "1.0.0",
-        "documentType": "unity-ai-codex-spec",
-        "task": normalized["task"],
-        "contacts": normalized["contacts"],
-        "states": normalized["states"],
-        "transitions": transitions,
-        "codegen": build_codegen_contract(normalized, transitions),
-    })
-
-
-def validate_project_dict(project: dict[str, Any]) -> dict[str, Any]:
-    normalized = normalize_project(project)
-    issues: list[dict[str, str]] = []
-    state_ids = {state["id"] for state in normalized["states"] if state.get("id")}
-    contact_ids = {contact["id"] for contact in normalized["contacts"] if contact.get("id")}
-
-    for group_key in ("states", "contacts", "transitions"):
-        seen: set[str] = set()
-        for item in as_list(project.get(group_key)):
-            if not isinstance(item, dict):
-                continue
-            item_id = str(item.get("id") or "").strip()
-            if item_id and item_id in seen:
-                issues.append({"severity": "error", "code": f"{group_key}.duplicate_id", "message": f"`{item_id}` 重复。"})
-            seen.add(item_id)
-
-    for state in normalized["states"]:
-        if not state["id"] or not ID_PATTERN.match(state["id"]):
-            issues.append({"severity": "error", "code": "state.invalid_id", "message": f"状态 ID 非法：{state['id']}"})
-        if not state.get("behavior"):
-            issues.append({"severity": "warning", "code": "state.empty_behavior", "message": f"状态 `{state['id']}` 没有执行内容。"})
-
-    for contact in normalized["contacts"]:
-        if not contact["id"] or not ID_PATTERN.match(contact["id"]):
-            issues.append({"severity": "error", "code": "contact.invalid_id", "message": f"触点 ID 非法：{contact['id']}"})
-
-    for transition in normalized["transitions"]:
-        if not transition["id"] or not ID_PATTERN.match(transition["id"]):
-            issues.append({"severity": "error", "code": "transition.invalid_id", "message": f"转换 ID 非法：{transition['id']}"})
-        if transition["from"] != "*" and transition["from"] not in state_ids:
-            issues.append({"severity": "error", "code": "transition.missing_from", "message": f"转换 `{transition['id']}` 的 from 不存在：{transition['from']}"})
-        if transition["to"] and transition["to"] not in state_ids:
-            issues.append({"severity": "error", "code": "transition.missing_to", "message": f"转换 `{transition['id']}` 的 to 不存在：{transition['to']}"})
-        if not transition["to"]:
-            issues.append({"severity": "error", "code": "transition.empty_to", "message": f"转换 `{transition['id']}` 未连接目标状态。"})
-        for contact_id in transition.get("requiredContacts", []):
-            if contact_id not in contact_ids:
-                issues.append({"severity": "error", "code": "transition.missing_contact", "message": f"转换 `{transition['id']}` 引用了不存在的触点：{contact_id}"})
-
-    return {
-        "ok": not any(issue["severity"] == "error" for issue in issues),
-        "issues": issues,
-        "summary": {
-            "states": len(normalized["states"]),
-            "contacts": len(normalized["contacts"]),
-            "transitions": len(normalized["transitions"]),
-            "errors": sum(1 for issue in issues if issue["severity"] == "error"),
-            "warnings": sum(1 for issue in issues if issue["severity"] == "warning"),
-        },
-    }
-
-
-def generate_prompt_from_project(project: dict[str, Any]) -> str:
-    spec = export_ai_spec_from_project(project)
-    task = spec.get("task", {})
-    codegen = spec.get("codegen", {})
-    state_methods = codegen.get("states", [])
-    transition_methods = codegen.get("transitions", [])
-    lines = [
-        "# Unity AI State Machine Specification",
-        "",
-        "## Target",
-        "",
-        f"- Task: {task.get('title', '')}",
-        f"- Target object: {task.get('targetObject', '')}",
-        f"- Target module: {task.get('targetModule', '')}",
-        "",
-        "## Goal",
-        "",
-        str(task.get("goal", "")),
-        "",
-        "## Output Architecture",
-        "",
-        "Generate a direct two-layer Unity C# state machine.",
-        "",
-        "Generated layer:",
-        f"- File: `{codegen.get('generatedFile', '')}`",
-        f"- Class: `{codegen.get('namespace', '')}.{codegen.get('className', '')}`",
-        "- Owns state registration, active state, elapsed time, Tick flow, transition priority, global transitions, and state changes.",
-        "- Safe to overwrite from the graph.",
-        "",
-        "User implementation layer:",
-        f"- File: `{codegen.get('userFile', '')}`",
-        f"- Same partial class: `{codegen.get('className', '')}`",
-        "- Users only implement state behavior and transition bool predicates.",
-        "- Preserve existing user method bodies and only add missing methods.",
-        "",
-        "Do not generate a separate IAiAction / IAiCondition component layer for this export unless the target Unity project already requires that pattern.",
-        "",
-        "Required user state methods:",
-        "",
-    ]
-    if state_methods:
-        for state in state_methods:
-            lines.append(
-                f"- State `{state.get('id')}`: `{state.get('enterMethod')}()`, "
-                f"`{state.get('tickMethod')}(float deltaTime)`, `{state.get('exitMethod')}()`"
-            )
-    else:
-        lines.append("- 无")
-    lines.extend(["", "Required user transition methods:", ""])
-    if transition_methods:
-        for transition in transition_methods:
-            lines.append(
-                f"- Transition `{transition.get('id')}`: `{transition.get('conditionMethod')}()` returns bool; "
-                f"{transition.get('from')} -> {transition.get('to')}; priority {transition.get('priority')}"
-            )
-    else:
-        lines.append("- 无")
-
-    lines.extend([
-        "",
-        "## Execution Instructions For Codex",
-        "",
-        "- Before editing, inspect the existing Unity project structure and report planned file changes.",
-        "- Prefer existing project conventions and movement/targeting services over new abstractions.",
-        f"- Generate the overwriteable flow-control partial in `{codegen.get('generatedFile', '')}`.",
-        f"- Create or update the user partial in `{codegen.get('userFile', '')}` without overwriting existing user method bodies.",
-        "- The generated layer should call user methods directly; users only implement state methods and transition bool methods.",
-        "- Do not make broad unrelated refactors.",
-        "",
-        "## Machine Readable JSON",
-        "",
-        "```json",
-        json.dumps(spec, ensure_ascii=False, indent=2),
-        "```",
-    ])
-    return "\n".join(lines).strip() + "\n"
 
 
 def resolve_unity_path(unity_project_path: str | None = None) -> Path:
@@ -518,21 +167,21 @@ def get_current_project(project_id: str | None = None, path: str | None = None) 
 def export_current_ai_spec(project_id: str | None = None, path: str | None = None) -> dict[str, Any]:
     """Export compact AI/Codex JSON without UI layout metadata."""
     project = load_project_by_ref(project_id, path)
-    return {"spec": export_ai_spec_from_project(project)}
+    return {"spec": export_spec(project)}
 
 
 @mcp.tool()
 def export_current_prompt(project_id: str | None = None, path: str | None = None) -> dict[str, str]:
     """Export a Codex prompt containing the compact machine-readable spec."""
     project = load_project_by_ref(project_id, path)
-    return {"prompt": generate_prompt_from_project(project)}
+    return {"prompt": generate_prompt(project)}
 
 
 @mcp.tool()
 def validate_project(project_id: str | None = None, path: str | None = None) -> dict[str, Any]:
     """Run mechanical validation for a state graph project."""
     project = load_project_by_ref(project_id, path)
-    return validate_project_dict(project)
+    return validate_basic(project)
 
 
 @mcp.tool()
@@ -541,14 +190,14 @@ def patch_project(project_id: str, patches: list[dict[str, Any]]) -> dict[str, A
     project = load_project_by_ref(project_id=project_id)
     patched = apply_json_patch(project, patches)
     saved = save_project(project_id, patched)
-    return {"ok": True, **saved, "validation": validate_project_dict(saved["project"])}
+    return {"ok": True, **saved, "validation": validate_basic(saved["project"])}
 
 
 @mcp.tool()
 def replace_project(project_id: str, project: dict[str, Any]) -> dict[str, Any]:
     """Replace a saved state graph project JSON. Use after Codex has intentionally rewritten the graph."""
     saved = save_project(project_id, project)
-    return {"ok": True, **saved, "validation": validate_project_dict(saved["project"])}
+    return {"ok": True, **saved, "validation": validate_basic(saved["project"])}
 
 
 @mcp.tool()
@@ -581,18 +230,24 @@ def search_unity_scripts(query: str, unity_project_path: str | None = None, max_
             continue
         for line_number, line in enumerate(lines, start=1):
             if query_lower in line.lower():
-                results.append({
-                    "path": relative(path, root),
-                    "line": line_number,
-                    "preview": line.strip()[:240],
-                })
+                results.append(
+                    {
+                        "path": relative(path, root),
+                        "line": line_number,
+                        "preview": line.strip()[:240],
+                    }
+                )
                 if len(results) >= max_results:
                     return {"query": query, "results": results, "truncated": True}
     return {"query": query, "results": results, "truncated": False}
 
 
 @mcp.tool()
-def read_unity_files(paths: list[str], unity_project_path: str | None = None, max_chars_per_file: int = 12000) -> dict[str, Any]:
+def read_unity_files(
+    paths: list[str],
+    unity_project_path: str | None = None,
+    max_chars_per_file: int = 12000,
+) -> dict[str, Any]:
     """Read selected Unity project files by relative path. This is read-only."""
     root = resolve_unity_path(unity_project_path)
     files = []
@@ -605,11 +260,13 @@ def read_unity_files(paths: list[str], unity_project_path: str | None = None, ma
             files.append({"path": item, "error": "file not found"})
             continue
         text = path.read_text(encoding="utf-8", errors="ignore")
-        files.append({
-            "path": relative(path, root),
-            "content": text[:max_chars_per_file],
-            "truncated": len(text) > max_chars_per_file,
-        })
+        files.append(
+            {
+                "path": relative(path, root),
+                "content": text[:max_chars_per_file],
+                "truncated": len(text) > max_chars_per_file,
+            }
+        )
     return {"files": files}
 
 
@@ -621,7 +278,7 @@ def build_unity_codegen_context(
 ) -> dict[str, Any]:
     """Build a read-only context pack for Codex to generate Unity state machine code."""
     project = load_project_by_ref(project_id=project_id)
-    spec = export_ai_spec_from_project(project)
+    spec = export_spec(project)
     root = resolve_unity_path(unity_project_path)
     scan = scan_unity_project(str(root))
     terms = search_terms or DEFAULT_SEARCH_TERMS
@@ -631,7 +288,7 @@ def build_unity_codegen_context(
     return {
         "project": compact(project),
         "spec": spec,
-        "prompt": generate_prompt_from_project(project),
+        "prompt": generate_prompt(project),
         "unity": scan,
         "searches": searches,
         "suggestedOutput": {

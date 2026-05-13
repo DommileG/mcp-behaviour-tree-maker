@@ -1,21 +1,22 @@
 # Web Editor
 
-当前是无构建依赖的第一版 Codex prompt 规格生成器。
+React + Vite 前端画布，用来编辑 Unity AI 状态图并导出 project/spec/prompt。
 
-直接打开：
+推荐从仓库根目录启动：
 
-```text
-apps/web-editor/index.html
+```bash
+./run-dev.sh
 ```
 
 功能：
 
 - 编辑 Unity AI 任务目标。
-- 在二维画布上查看和拖动状态方格。
-- 用卡片之间的连线表达自然语言转换条件。
-- 生成 Codex Markdown prompt。
-- 同步输出机器可读 JSON。
-- 下载 JSON 文件。
-- 下载 Prompt 文件。
+- 在二维画布上创建、拖动和连接状态卡片。
+- 管理外部触点和内部触点。
+- 保存完整 project JSON。
+- 导出不含 UI 的 AI spec JSON。
+- 导出 Codex / Claude Code prompt。
 
-第一版不接 MCP。后续如果要做图形化拖拽，可以升级为 `Vite + React + React Flow`。
+前端会优先调用本地 API。API 不可用时，会使用前端内置 fallback 生成导出内容；后续核心规格调整应优先改 `state_graph_core`，再同步前端 fallback。
+
+当前导出的 `codegen.userFiles` 会按状态卡片拆分 user partial 文件：每个状态一个 `.cs`，包含该状态的 Enter/Tick/Exit 和从该状态出发的转换判断。

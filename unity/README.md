@@ -1,8 +1,10 @@
-# Unity Runtime
+# Unity Runtime Reference
 
-Unity 侧第一阶段只保留运行时底座，不做 Unity Editor 图形编辑器。
+这个目录保留旧版 `IAiAction` / `IAiCondition` runtime 作为参考样例。
 
-## 核心规则
+当前 WebUI/API/MCP 的主导出契约是 `two-layer-partial`：generated partial 负责流程，user partial 负责状态行为和转换判断。后续真正生成 Unity 文件时，以当前精简 spec 为准，再决定是否继续保留、改造或删除这里的旧 runtime。
+
+## 旧 runtime 规则
 
 - `Core` 目录由人工维护。
 - `Generated` 目录由 Codex 生成，可重复覆盖。

@@ -97,7 +97,7 @@
     "codegen": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["mode", "language", "namespace", "className", "generatedFile", "userFile", "states", "transitions"],
+      "required": ["mode", "language", "namespace", "className", "generatedFile", "userDirectory", "userFilePattern", "userFiles", "states", "transitions"],
       "properties": {
         "mode": { "type": "string", "const": "two-layer-partial" },
         "language": { "type": "string", "const": "unity-csharp" },
@@ -105,7 +105,12 @@
         "className": { "type": "string" },
         "startState": { "$ref": "#/$defs/id" },
         "generatedFile": { "type": "string" },
-        "userFile": { "type": "string" },
+        "userDirectory": { "type": "string" },
+        "userFilePattern": { "type": "string" },
+        "userFiles": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/codegenUserFile" }
+        },
         "runtimeModel": { "type": "string" },
         "generatedLayerResponsibilities": { "$ref": "#/$defs/stringList" },
         "userLayerResponsibilities": { "$ref": "#/$defs/stringList" },
@@ -122,19 +127,33 @@
     "codegenState": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "methodPrefix", "enterMethod", "tickMethod", "exitMethod"],
+      "required": ["id", "methodPrefix", "userFile", "enterMethod", "tickMethod", "exitMethod"],
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "methodPrefix": { "type": "string" },
+        "userFile": { "type": "string" },
         "enterMethod": { "type": "string" },
         "tickMethod": { "type": "string" },
-        "exitMethod": { "type": "string" }
+        "exitMethod": { "type": "string" },
+        "transitionMethods": { "$ref": "#/$defs/stringList" }
+      }
+    },
+    "codegenUserFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "file"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["state", "globalTransitions"] },
+        "stateId": { "$ref": "#/$defs/id" },
+        "file": { "type": "string" },
+        "stateMethods": { "$ref": "#/$defs/stringList" },
+        "transitionMethods": { "$ref": "#/$defs/stringList" }
       }
     },
     "codegenTransition": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "from", "to", "priority", "conditionMethod"],
+      "required": ["id", "from", "to", "priority", "conditionMethod", "userFile"],
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "from": {
@@ -143,7 +162,8 @@
         },
         "to": { "$ref": "#/$defs/id" },
         "priority": { "type": "integer" },
-        "conditionMethod": { "type": "string" }
+        "conditionMethod": { "type": "string" },
+        "userFile": { "type": "string" }
       }
     }
   }

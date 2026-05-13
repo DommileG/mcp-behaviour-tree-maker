@@ -21,11 +21,25 @@ Unity AI Prompt Graph 是一个面向 Unity AI / 状态机开发的可视化 Pro
 apps/web-editor        React + Vite 前端画布
 apps/api               FastAPI 本地后端
 apps/mcp-state-graph   MCP server
+state_graph_core       API 与 MCP 共用的状态图规范处理逻辑
 scripts                启动和绑定脚本
-schemas                JSON schema 草案
-unity                  Unity 运行时/示例相关目录
+schemas                当前 AI spec JSON schema 与示例
+unity                  Unity 旧 runtime 参考与示例
 projects               本地保存的状态机工程目录，默认不提交工程文件
 ```
+
+## 当前主契约
+
+当前主路径只维护一套规格：
+
+```text
+unity-ai-state-project  WebUI 保存的完整工程，包含 UI 布局
+unity-ai-codex-spec     导出给 Codex / Claude Code 的精简规格，不包含 UI
+```
+
+API 和 MCP 共用 `state_graph_core` 里的 normalize、validate、export spec、export prompt 逻辑。`unity/` 里的 `IAiAction` / `IAiCondition` runtime 暂时只作为旧方案参考；后续要生成哪种 Unity 代码，会在这个精简契约上继续收敛。
+
+当前 `codegen` 契约约定 generated 层仍是一个可覆盖的流程控制 partial 文件；user 层按状态卡片拆分 partial `.cs` 文件。每个状态文件包含该状态的 `Enter/Tick/Exit` 和从该状态出发的转换判断，Any State / global 转换单独进入 `AnyState` partial 文件。
 
 ## 本地启动
 

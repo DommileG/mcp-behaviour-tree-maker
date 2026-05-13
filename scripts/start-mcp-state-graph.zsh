@@ -22,6 +22,7 @@ fi
 export AI_STATE_WORKSPACE="$ROOT_DIR"
 export AI_STATE_PROJECTS_DIR="${AI_STATE_PROJECTS_DIR:-$ROOT_DIR/projects}"
 export UNITY_PROJECT_PATH="${UNITY_PROJECT_PATH:-$ROOT_DIR/unity}"
+export PYTHONPATH="$ROOT_DIR${PYTHONPATH:+:$PYTHONPATH}"
 
 port_is_open() {
   lsof -ti "tcp:$1" >/dev/null 2>&1
@@ -54,4 +55,3 @@ trap cleanup EXIT INT TERM
 
 start_sidecar_app
 "$VENV_DIR/bin/python" -m app.server
-

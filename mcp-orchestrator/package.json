@@ -1,9 +1,0 @@
-{
-  "name": "mcp-state-machine-orchestrator",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "validate": "node src/validate-state-machine.mjs ../schemas/examples/wolf-ai.json",
-    "prompt": "node src/build-codex-prompt.mjs ../schemas/examples/wolf-ai.json"
-  }
-}
