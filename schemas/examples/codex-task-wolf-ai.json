@@ -2,66 +2,145 @@
   "schemaVersion": "1.0.0",
   "documentType": "unity-ai-codex-spec",
   "task": {
-    "title": "EnemyCreature AI 状态机",
-    "targetObject": "EnemyCreature",
+    "title": "两状态循环 AI 状态机",
+    "targetObject": "LoopEnemy",
     "targetModule": "Unity AI",
-    "goal": "创建一个可维护的敌人状态机，包含 Idle、Patrol、Chase、Attack、Dead。Codex 需要先扫描项目里已有的 Enemy、Health、Animator、Movement 相关脚本，再提出文件修改计划。",
+    "goal": "创建一个可维护的两状态循环 AI：状态 1 固定等待两秒；状态 2 每轮 50% 概率向 player 移动，50% 概率向随机方向移动，然后回到状态 1。",
     "projectScanHints": [
       "搜索 Enemy、Creature、StateMachine、Animator、Movement、Health 相关脚本。",
-      "检查是否已有状态机基类、移动组件、攻击组件和动画参数封装。",
-      "如果已有接口或服务，优先复用项目现有结构。"
+      "检查是否已有移动组件、目标引用、随机移动或 NavMesh 封装。",
+      "如果已有接口或服务，优先复用项目现有结构。",
+      "生成层只负责状态机流程；用户实现层只负责状态行为和转换判断。"
     ],
     "implementationRequirements": [
       "先输出计划修改的文件和原因，等待确认后再改代码。",
       "不要直接重构全项目。",
-      "状态逻辑和 MonoBehaviour 生命周期保持分离。",
+      "生成两层 partial class：generated 文件负责流程控制，user 文件负责状态实现和转换判断。",
+      "generated 文件可以重复覆盖；user 文件如果已存在，不要覆盖用户已有方法体。",
       "不要每帧硬编码查找 Player。",
-      "优先使用已有组件和接口。"
+      "优先使用已有组件和接口。",
+      "不要为这个导出再生成 IAiAction / IAiCondition 组件层，除非现有项目强制要求。"
     ]
   },
-  "states": [
+  "contacts": [
     {
-      "id": "idle",
-      "name": "Idle",
-      "purpose": "敌人静止等待，周期性检查附近是否有玩家。",
-      "enterAction": "停止移动，播放待机动画。",
-      "behavior": [
-        "保持原地不动。",
-        "每 2 秒检查一次玩家是否进入检测范围。"
-      ],
-      "exitAction": "清理待机计时器。",
-      "requiredData": ["playerDistance", "detectRange"],
-      "codexNotes": "如果项目已有感知组件，复用它，不要新写重复检测。"
+      "id": "player_target",
+      "name": "当前目标",
+      "group": "external",
+      "description": "读取当前 player 目标。状态 2 的用户实现可在 50% 分支中朝该目标移动。",
+      "returnValue": "Transform / GameObject / bool isValid。",
+      "suggestedInterface": "ITargetContact"
     },
     {
-      "id": "chase",
-      "name": "Chase",
-      "purpose": "敌人发现玩家后持续追击。",
-      "enterAction": "锁定当前玩家目标。",
-      "behavior": [
-        "朝玩家移动。",
-        "持续更新目标位置。"
-      ],
-      "exitAction": "停止追击速度加成。",
-      "requiredData": ["playerTarget", "playerDistance"],
-      "codexNotes": "不要在状态内部每帧 FindGameObjectWithTag。"
+      "id": "state_completed",
+      "name": "当前状态执行完毕",
+      "group": "internal",
+      "description": "由用户实现层判断当前状态是否完成；状态 1 可用 StateElapsedSeconds >= 2f，状态 2 可在一次移动完成后返回 true。",
+      "returnValue": "bool",
+      "suggestedInterface": "IStateCompletionContact"
     }
   ],
-  "ui": {
-    "statePositions": {
-      "idle": { "x": 48, "y": 42 },
-      "chase": { "x": 404, "y": 164 }
+  "states": [
+    {
+      "id": "wait_two_seconds",
+      "name": "固定两秒",
+      "purpose": "固定等待两秒，然后进入概率移动状态。",
+      "behavior": [
+        "进入状态后保持原地或维持当前姿态。",
+        "等待 StateElapsedSeconds 达到 2 秒。"
+      ],
+      "codexNotes": "转换判断由用户实现层的 CanWaitTwoSecondsToMoveChoice() 决定，通常返回 StateElapsedSeconds >= 2f。"
+    },
+    {
+      "id": "move_choice",
+      "name": "概率移动",
+      "purpose": "执行一次移动选择：50% 概率向 player 移动，50% 概率向随机方向移动。",
+      "behavior": [
+        "每次进入状态时随机一次。",
+        "随机值小于 0.5 时向 player 移动一步。",
+        "随机值大于等于 0.5 时向随机方向移动一步。",
+        "移动动作完成后回到固定两秒状态。"
+      ],
+      "codexNotes": "具体移动方式由用户实现层决定，优先复用项目已有 Movement/NavMesh/Controller 组件。"
     }
-  },
+  ],
   "transitions": [
     {
-      "id": "idle_to_chase",
-      "from": "idle",
-      "to": "chase",
-      "condition": "玩家距离小于等于 8 米。",
-      "requiredData": ["playerDistance"],
-      "priority": 50,
+      "id": "wait_two_seconds_to_move_choice",
+      "from": "wait_two_seconds",
+      "to": "move_choice",
+      "condition": "固定两秒等待完成。",
+      "requiredContacts": [
+        "state_completed"
+      ],
+      "priority": 10,
+      "codexNotes": ""
+    },
+    {
+      "id": "move_choice_to_wait_two_seconds",
+      "from": "move_choice",
+      "to": "wait_two_seconds",
+      "condition": "概率移动动作完成。",
+      "requiredContacts": [
+        "state_completed"
+      ],
+      "priority": 10,
       "codexNotes": ""
     }
-  ]
+  ],
+  "codegen": {
+    "mode": "two-layer-partial",
+    "language": "unity-csharp",
+    "namespace": "Game.AI.Generated",
+    "className": "LoopEnemyStateMachine",
+    "startState": "wait_two_seconds",
+    "generatedFile": "Assets/Scripts/AI/Generated/LoopEnemyStateMachine.generated.cs",
+    "userFile": "Assets/Scripts/AI/User/LoopEnemyStateMachine.cs",
+    "runtimeModel": "Generated partial owns the state machine loop; user partial owns state behavior and transition predicates.",
+    "generatedLayerResponsibilities": [
+      "Hold current state id and elapsed seconds for the active state.",
+      "Call Enter/Tick/Exit methods on the user partial.",
+      "Evaluate global transitions first, then current-state transitions by descending priority.",
+      "Change state and reset StateElapsedSeconds when a transition passes.",
+      "Expose CurrentStateId and StateElapsedSeconds to the user partial."
+    ],
+    "userLayerResponsibilities": [
+      "Implement each state Enter/Tick/Exit method.",
+      "Implement each transition condition method as a bool predicate.",
+      "Use existing project movement, targeting, random, animation, and data components.",
+      "Do not edit the generated file by hand."
+    ],
+    "states": [
+      {
+        "id": "wait_two_seconds",
+        "methodPrefix": "WaitTwoSeconds",
+        "enterMethod": "EnterWaitTwoSeconds",
+        "tickMethod": "TickWaitTwoSeconds",
+        "exitMethod": "ExitWaitTwoSeconds"
+      },
+      {
+        "id": "move_choice",
+        "methodPrefix": "MoveChoice",
+        "enterMethod": "EnterMoveChoice",
+        "tickMethod": "TickMoveChoice",
+        "exitMethod": "ExitMoveChoice"
+      }
+    ],
+    "transitions": [
+      {
+        "id": "wait_two_seconds_to_move_choice",
+        "from": "wait_two_seconds",
+        "to": "move_choice",
+        "priority": 10,
+        "conditionMethod": "CanWaitTwoSecondsToMoveChoice"
+      },
+      {
+        "id": "move_choice_to_wait_two_seconds",
+        "from": "move_choice",
+        "to": "wait_two_seconds",
+        "priority": 10,
+        "conditionMethod": "CanMoveChoiceToWaitTwoSeconds"
+      }
+    ]
+  }
 }

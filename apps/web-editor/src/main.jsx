@@ -50,210 +50,86 @@ const defaultSpec = {
   schemaVersion: '1.0.0',
   documentType: 'unity-ai-codex-spec',
   task: {
-    title: 'EnemyCreature AI 状态机',
-    targetObject: 'EnemyCreature',
+    title: '两状态循环 AI 状态机',
+    targetObject: 'LoopEnemy',
     targetModule: 'Unity AI',
-    goal: '创建一个可维护的敌人状态机，包含 Idle、Patrol、Chase、Attack、Dead。Codex 需要先扫描项目里已有的 Enemy、Health、Animator、Movement 相关脚本，再提出文件修改计划。',
+    goal: '创建一个可维护的两状态循环 AI：状态 1 固定等待两秒；状态 2 每轮 50% 概率向 player 移动，50% 概率向随机方向移动，然后回到状态 1。',
     projectScanHints: [
       '搜索 Enemy、Creature、StateMachine、Animator、Movement、Health 相关脚本。',
-      '检查是否已有状态机基类、移动组件、攻击组件和动画参数封装。',
+      '检查是否已有移动组件、目标引用、随机移动或 NavMesh 封装。',
       '如果已有接口或服务，优先复用项目现有结构。',
-      '审核每个状态是否只描述单次步骤或持续推进动作，不应把循环等待、转换条件或隐藏状态切换写进状态执行内容。',
+      '生成层只负责状态机流程；用户实现层只负责状态行为和转换判断。',
     ],
     implementationRequirements: [
       '先输出计划修改的文件和原因，等待确认后再改代码。',
       '不要直接重构全项目。',
-      '状态逻辑和 MonoBehaviour 生命周期保持分离。',
+      '生成两层 partial class：generated 文件负责流程控制，user 文件负责状态实现和转换判断。',
+      'generated 文件可以重复覆盖；user 文件如果已存在，不要覆盖用户已有方法体。',
       '不要每帧硬编码查找 Player。',
       '优先使用已有组件和接口。',
-      '先审核状态图：如果状态内部包含循环等待、隐式进入/退出动作、隐藏转换条件或过胖行为，先指出问题并要求用户重做，不要直接生成代码。',
+      '不要为这个导出再生成 IAiAction / IAiCondition 组件层，除非现有项目强制要求。',
     ],
   },
   contacts: [
     {
-      id: 'player_distance',
-      name: '目标距离',
-      group: 'external',
-      description: '读取自身与当前目标之间的距离。',
-      returnValue: 'float，单位米。',
-      suggestedInterface: 'ITargetDistanceContact',
-    },
-    {
-      id: 'detect_range',
-      name: '检测范围',
-      group: 'external',
-      description: '读取当前生物用于发现目标的检测半径。',
-      returnValue: 'float，单位米。',
-      suggestedInterface: 'IDetectionContact',
-    },
-    {
-      id: 'health',
-      name: '生命状态',
-      group: 'external',
-      description: '读取当前生命、最大生命和是否死亡。',
-      returnValue: 'health context / bool isDead。',
-      suggestedInterface: 'IHealthContact',
-    },
-    {
       id: 'player_target',
       name: '当前目标',
       group: 'external',
-      description: '读取当前锁定的目标对象和目标有效性。',
-      returnValue: 'target reference / bool isValid。',
+      description: '读取当前 player 目标。状态 2 的用户实现可在 50% 分支中朝该目标移动。',
+      returnValue: 'Transform / GameObject / bool isValid。',
       suggestedInterface: 'ITargetContact',
-    },
-    {
-      id: 'attack_range',
-      name: '攻击距离',
-      group: 'external',
-      description: '读取当前生物可执行攻击的距离阈值。',
-      returnValue: 'float，单位米。',
-      suggestedInterface: 'IAttackRangeContact',
-    },
-    {
-      id: 'attack_cooldown',
-      name: '攻击冷却',
-      group: 'external',
-      description: '读取攻击是否冷却完成。',
-      returnValue: 'bool canAttack / float remainingSeconds。',
-      suggestedInterface: 'IAttackCooldownContact',
     },
     {
       id: 'state_completed',
       name: '当前状态执行完毕',
       group: 'internal',
-      description: '由当前状态执行逻辑设置，表示这个原子状态的一次执行步骤已经完成。',
+      description: '由用户实现层判断当前状态是否完成；状态 1 可用 StateElapsedSeconds >= 2f，状态 2 可在一次移动完成后返回 true。',
       returnValue: 'bool',
       suggestedInterface: 'IStateCompletionContact',
     },
   ],
   states: [
     {
-      id: 'idle',
-      name: '待机',
-      purpose: '敌人静止等待，周期性检查附近是否有玩家。',
-      enterAction: '停止移动，播放待机动画。',
-      behavior: ['保持原地不动。', '每 2 秒检查一次玩家是否进入检测范围。'],
-      exitAction: '清理待机计时器。',
-      requiredData: ['playerDistance', 'detectRange'],
-      codexNotes: '如果项目已有感知组件，复用它，不要新写重复检测。',
+      id: 'wait_two_seconds',
+      name: '固定两秒',
+      purpose: '固定等待两秒，然后进入概率移动状态。',
+      behavior: ['进入状态后保持原地或维持当前姿态。', '等待 StateElapsedSeconds 达到 2 秒。'],
+      codexNotes: '转换判断由用户实现层的 CanWaitTwoSecondsToMoveChoice() 决定，通常返回 StateElapsedSeconds >= 2f。',
     },
     {
-      id: 'patrol',
-      name: '巡逻',
-      purpose: '敌人在出生点附近巡逻，同时寻找玩家。',
-      enterAction: '选择一个巡逻点。',
-      behavior: ['向当前巡逻点移动。', '到达后等待短暂时间并选择下一个巡逻点。', '持续检查玩家是否进入检测范围。'],
-      exitAction: '保留最后巡逻点，不销毁共享数据。',
-      requiredData: ['patrolPoints', 'playerDistance', 'detectRange'],
-      codexNotes: '移动逻辑应调用已有 Movement/NavMesh 组件。',
-    },
-    {
-      id: 'chase',
-      name: '追击',
-      purpose: '敌人发现玩家后持续追击。',
-      enterAction: '锁定当前玩家目标。',
-      behavior: ['朝玩家移动。', '持续更新目标位置。', '如果目标丢失，累计丢失时间。'],
-      exitAction: '停止追击速度加成。',
-      requiredData: ['playerTarget', 'playerDistance', 'lostTargetSeconds'],
-      codexNotes: '不要在状态内部每帧 FindGameObjectWithTag。',
-    },
-    {
-      id: 'attack',
-      name: '攻击',
-      purpose: '玩家进入攻击距离后执行攻击。',
-      enterAction: '停止移动并面向玩家。',
-      behavior: ['播放攻击动画。', '在动画命中帧造成伤害。', '攻击冷却未结束时保持攻击状态。'],
-      exitAction: '重置攻击触发器或清理临时标记。',
-      requiredData: ['attackRange', 'attackCooldown', 'playerTarget'],
-      codexNotes: '伤害结算优先接入已有 Health/Damage 系统。',
-    },
-    {
-      id: 'dead',
-      name: '死亡',
-      purpose: '敌人死亡后停止所有 AI 行为。',
-      enterAction: '禁用移动，播放死亡动画。',
-      behavior: ['不再执行感知、追击或攻击。', '等待销毁或掉落逻辑。'],
-      exitAction: '无。',
-      requiredData: ['health'],
-      codexNotes: 'Dead 状态通常是终止状态，不应再返回其他状态。',
+      id: 'move_choice',
+      name: '概率移动',
+      purpose: '执行一次移动选择：50% 概率向 player 移动，50% 概率向随机方向移动。',
+      behavior: ['每次进入状态时随机一次。', '随机值小于 0.5 时向 player 移动一步。', '随机值大于等于 0.5 时向随机方向移动一步。', '移动动作完成后回到固定两秒状态。'],
+      codexNotes: '具体移动方式由用户实现层决定，优先复用项目已有 Movement/NavMesh/Controller 组件。',
     },
   ],
   transitions: [
     {
-      id: 'idle_to_patrol',
-      from: 'idle',
-      to: 'patrol',
-      condition: '待机超过 2 秒，并且没有发现玩家。',
-      requiredData: ['idleSeconds', 'playerDistance'],
+      id: 'wait_two_seconds_to_move_choice',
+      from: 'wait_two_seconds',
+      to: 'move_choice',
+      condition: '固定两秒等待完成。',
+      requiredContacts: ['state_completed'],
       priority: 10,
       codexNotes: '',
     },
     {
-      id: 'idle_to_chase',
-      from: 'idle',
-      to: 'chase',
-      condition: '玩家距离小于等于 8 米。',
-      requiredData: ['playerDistance'],
-      priority: 50,
+      id: 'move_choice_to_wait_two_seconds',
+      from: 'move_choice',
+      to: 'wait_two_seconds',
+      condition: '概率移动动作完成。',
+      requiredContacts: ['state_completed'],
+      priority: 10,
       codexNotes: '',
-    },
-    {
-      id: 'patrol_to_chase',
-      from: 'patrol',
-      to: 'chase',
-      condition: '玩家距离小于等于 8 米。',
-      requiredData: ['playerDistance'],
-      priority: 50,
-      codexNotes: '',
-    },
-    {
-      id: 'chase_to_attack',
-      from: 'chase',
-      to: 'attack',
-      condition: '玩家距离小于等于 1.8 米。',
-      requiredData: ['playerDistance'],
-      priority: 80,
-      codexNotes: '',
-    },
-    {
-      id: 'chase_to_patrol',
-      from: 'chase',
-      to: 'patrol',
-      condition: '玩家距离大于 12 米并持续超过 3 秒。',
-      requiredData: ['playerDistance', 'lostTargetSeconds'],
-      priority: 30,
-      codexNotes: '',
-    },
-    {
-      id: 'attack_to_chase',
-      from: 'attack',
-      to: 'chase',
-      condition: '玩家距离大于 2.5 米，并且玩家仍然有效。',
-      requiredData: ['playerDistance', 'playerTarget'],
-      priority: 60,
-      codexNotes: '',
-    },
-    {
-      id: 'any_to_dead',
-      from: '*',
-      to: 'dead',
-      condition: '敌人生命值小于等于 0。',
-      requiredData: ['health'],
-      priority: 9999,
-      codexNotes: '这是全局高优先级转换。',
     },
   ],
   ui: {
     nodeScale: NODE_SCALE,
     nodeLayoutVersion: NODE_LAYOUT_VERSION,
     statePositions: {
-      [anyNodeId]: { x: -286 * NODE_SCALE, y: 370 * NODE_SCALE },
-      idle: { x: 52 * NODE_SCALE, y: 52 * NODE_SCALE },
-      patrol: { x: 52 * NODE_SCALE, y: 360 * NODE_SCALE },
-      chase: { x: 780 * NODE_SCALE, y: 200 * NODE_SCALE },
-      attack: { x: 1508 * NODE_SCALE, y: 200 * NODE_SCALE },
-      dead: { x: 1508 * NODE_SCALE, y: 520 * NODE_SCALE },
+      wait_two_seconds: { x: 80 * NODE_SCALE, y: 120 * NODE_SCALE },
+      move_choice: { x: 850 * NODE_SCALE, y: 120 * NODE_SCALE },
     },
   },
 };
@@ -308,6 +184,89 @@ function suggestContactInterface(contactId) {
 
 function listText(items) {
   return items?.length ? items.map((item) => `- ${item}`).join('\n') : '- 无';
+}
+
+function toPascalCase(value, fallback = 'Ai') {
+  const words = normalizeStateId(value || '')
+    .split('_')
+    .filter(Boolean);
+  const name = words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join('');
+
+  if (!name) {
+    return fallback;
+  }
+
+  return /^\d/.test(name) ? `${fallback}${name}` : name;
+}
+
+function getMachineClassName(task = {}) {
+  const rawName = task.targetObject || task.title || 'AiStateMachine';
+  const baseName = toPascalCase(rawName, 'Ai');
+
+  return baseName.endsWith('StateMachine') ? baseName : `${baseName}StateMachine`;
+}
+
+function buildCodegenContract(project, exportedTransitions = null) {
+  const stateIds = new Set((project.states || []).map((state) => state.id).filter(Boolean));
+  const transitions = exportedTransitions || (project.transitions || [])
+    .filter((transition) => transition.from && transition.to)
+    .filter((transition) => transition.from === '*' || stateIds.has(transition.from))
+    .filter((transition) => stateIds.has(transition.to));
+  const className = getMachineClassName(project.task || {});
+  const states = (project.states || []).map((state, index) => {
+    const methodPrefix = toPascalCase(state.id || state.name, `State${index + 1}`);
+
+    return {
+      id: state.id,
+      methodPrefix,
+      enterMethod: `Enter${methodPrefix}`,
+      tickMethod: `Tick${methodPrefix}`,
+      exitMethod: `Exit${methodPrefix}`,
+    };
+  });
+
+  return compactOutput({
+    mode: 'two-layer-partial',
+    language: 'unity-csharp',
+    namespace: 'Game.AI.Generated',
+    className,
+    startState: project.states?.[0]?.id || '',
+    generatedFile: `Assets/Scripts/AI/Generated/${className}.generated.cs`,
+    userFile: `Assets/Scripts/AI/User/${className}.cs`,
+    runtimeModel: 'Generated partial owns the state machine loop; user partial owns state behavior and transition predicates.',
+    generatedLayerResponsibilities: [
+      'Hold current state id and elapsed seconds for the active state.',
+      'Call Enter/Tick/Exit methods on the user partial.',
+      'Evaluate global transitions first, then current-state transitions by descending priority.',
+      'Change state and reset StateElapsedSeconds when a transition passes.',
+      'Expose CurrentStateId and StateElapsedSeconds to the user partial.',
+    ],
+    userLayerResponsibilities: [
+      'Implement each state Enter/Tick/Exit method.',
+      'Implement each transition condition method as a bool predicate.',
+      'Use existing project movement, targeting, random, animation, and data components.',
+      'Do not edit the generated file by hand.',
+    ],
+    states,
+    transitions: transitions.map((transition, index) => ({
+      id: transition.id,
+      from: transition.from,
+      to: transition.to,
+      priority: transition.priority,
+      conditionMethod: `Can${toPascalCase(transition.id, `Transition${index + 1}`)}`,
+    })),
+  });
+}
+
+function formatMethodList(codegen) {
+  const stateMethods = (codegen.states || [])
+    .map((state) => `- State \`${state.id}\`: \`${state.enterMethod}()\`, \`${state.tickMethod}(float deltaTime)\`, \`${state.exitMethod}()\``)
+    .join('\n') || '- 无';
+  const transitionMethods = (codegen.transitions || [])
+    .map((transition) => `- Transition \`${transition.id}\`: \`${transition.conditionMethod}()\` returns bool; ${transition.from} -> ${transition.to}; priority ${transition.priority}`)
+    .join('\n') || '- 无';
+
+  return { stateMethods, transitionMethods };
 }
 
 function getNodeWidthByType(nodeType) {
@@ -1585,6 +1544,7 @@ function buildAiSpec(spec) {
       priority: transition.from === '*' && transition.to === 'dead' ? 9999 : transition.priority,
       codexNotes: transition.codexNotes,
     }));
+  const codegen = buildCodegenContract(project, transitions);
 
   return compactOutput({
     schemaVersion: '1.0.0',
@@ -1599,11 +1559,14 @@ function buildAiSpec(spec) {
       codexNotes: state.codexNotes,
     })),
     transitions,
+    codegen,
   });
 }
 
 function buildPrompt(spec) {
   const outputSpec = buildAiSpec(spec);
+  const codegen = outputSpec.codegen || buildCodegenContract(outputSpec, outputSpec.transitions || []);
+  const { stateMethods, transitionMethods } = formatMethodList(codegen);
   const externalContacts = (outputSpec.contacts || []).filter((contact) => contact.group !== 'internal');
   const internalContacts = (outputSpec.contacts || []).filter((contact) => contact.group === 'internal');
   const formatContacts = (contacts) => contacts.length
@@ -1656,6 +1619,37 @@ ${state.codexNotes || '无'}`;
 
 ${spec.task.goal}
 
+## Output Architecture
+
+Generate a direct two-layer Unity C# state machine.
+
+Generated layer:
+- File: \`${codegen.generatedFile}\`
+- Class: \`${codegen.namespace}.${codegen.className}\`
+- This file owns state registration, the active state, state elapsed time, Tick flow, transition priority, global transitions, and state changes.
+- This file is safe to overwrite from the graph.
+
+User implementation layer:
+- File: \`${codegen.userFile}\`
+- Same partial class: \`${codegen.className}\`
+- The user layer owns only state behavior and transition predicates.
+- If this file already exists, preserve existing method bodies and only add missing methods.
+
+Do not generate a separate IAiAction / IAiCondition component layer for this export unless the target Unity project already requires that pattern.
+
+Generated context exposed to user methods:
+- \`CurrentStateId\`
+- \`StateElapsedSeconds\`
+- \`Owner\` / current GameObject reference if available
+
+Required user state methods:
+
+${stateMethods}
+
+Required user transition methods:
+
+${transitionMethods}
+
 ## Required Project Scan
 
 ${listText(spec.task.projectScanHints)}
@@ -1683,7 +1677,10 @@ ${listText(spec.task.implementationRequirements)}
 - First audit the graph before code generation. Each state should be an atomic executable step or a small continuous progression.
 - If a state contains hidden loops, waiting-until logic, implicit enter/exit phases, or transition conditions inside its execution text, report the issue and ask the user to split it into explicit states/transitions before writing code.
 - Before editing, inspect the existing Unity project structure and report planned file changes.
-- Prefer existing project conventions and interfaces over new abstractions.
+- Prefer existing project conventions and movement/targeting services over new abstractions.
+- Generate the overwriteable flow-control partial in \`${codegen.generatedFile}\`.
+- Create or update the user partial in \`${codegen.userFile}\` without overwriting existing user method bodies.
+- The generated layer should call user methods directly; users only implement state methods and transition bool methods.
 - Keep state behavior readable and isolated.
 - Do not make broad unrelated refactors.
 - If the project already has an AI/state machine framework, adapt this specification to it.
@@ -2695,7 +2692,7 @@ function App() {
   const [selectedStateId, setSelectedStateId] = useState(spec.states[0]?.id || '');
   const [selectedTransitionId, setSelectedTransitionId] = useState('');
   const [outputMode, setOutputMode] = useState('prompt');
-  const [jsonDraft, setJsonDraft] = useState(() => JSON.stringify(deriveTransitionPriorities(loadSpec()), null, 2));
+  const [jsonDraft, setJsonDraft] = useState(() => JSON.stringify(buildAiSpec(deriveTransitionPriorities(loadSpec())), null, 2));
   const [flowInstance, setFlowInstance] = useState(null);
   const [contextMenu, setContextMenu] = useState(null);
   const [draggingNodeIds, setDraggingNodeIds] = useState([]);
@@ -3037,7 +3034,7 @@ function App() {
             delete nextSpec.ui.stateSizes[id];
           });
           localStorage.setItem(storageKey, JSON.stringify(nextSpec));
-          setJsonDraft(JSON.stringify(deriveTransitionPriorities(nextSpec), null, 2));
+          setJsonDraft(JSON.stringify(buildAiSpec(deriveTransitionPriorities(nextSpec)), null, 2));
           setSelectedTransitionId('');
           setSelectedStateId((currentSelected) => (
             removedSet.has(currentSelected) ? nextSpec.states[0]?.id || '' : currentSelected
@@ -3057,7 +3054,7 @@ function App() {
             }
           });
           localStorage.setItem(storageKey, JSON.stringify(nextSpec));
-          setJsonDraft(JSON.stringify(deriveTransitionPriorities(nextSpec), null, 2));
+          setJsonDraft(JSON.stringify(buildAiSpec(deriveTransitionPriorities(nextSpec)), null, 2));
           return nextSpec;
         });
       }
@@ -3079,7 +3076,7 @@ function App() {
           transitions: currentSpec.transitions.filter((transition) => !removedSet.has(transition.id)),
         };
         localStorage.setItem(storageKey, JSON.stringify(nextSpec));
-        setJsonDraft(JSON.stringify(deriveTransitionPriorities(nextSpec), null, 2));
+        setJsonDraft(JSON.stringify(buildAiSpec(deriveTransitionPriorities(nextSpec)), null, 2));
         setSelectedTransitionId((currentSelected) => (removedSet.has(currentSelected) ? '' : currentSelected));
         return nextSpec;
       });

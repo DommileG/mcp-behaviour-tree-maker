@@ -29,6 +29,14 @@
       "type": "array",
       "items": { "$ref": "#/$defs/transition" }
     },
+    "contacts": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/contact" },
+      "default": []
+    },
+    "codegen": {
+      "$ref": "#/$defs/codegen"
+    },
     "ui": {
       "type": "object",
       "additionalProperties": true,
@@ -47,22 +55,32 @@
     "state": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "purpose", "enterAction", "behavior", "exitAction", "requiredData", "codexNotes"],
+      "required": ["id", "purpose", "behavior"],
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "name": { "type": "string" },
         "purpose": { "type": "string" },
-        "enterAction": { "type": "string" },
         "behavior": { "$ref": "#/$defs/stringList" },
-        "exitAction": { "type": "string" },
-        "requiredData": { "$ref": "#/$defs/stringList" },
         "codexNotes": { "type": "string" }
+      }
+    },
+    "contact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "group"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "group": { "type": "string", "enum": ["external", "internal"] },
+        "description": { "type": "string" },
+        "returnValue": { "type": "string" },
+        "suggestedInterface": { "type": "string" }
       }
     },
     "transition": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "from", "to", "condition", "requiredData", "priority", "codexNotes"],
+      "required": ["id", "from", "to", "condition", "priority"],
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "from": {
@@ -71,9 +89,61 @@
         },
         "to": { "$ref": "#/$defs/id" },
         "condition": { "type": "string" },
-        "requiredData": { "$ref": "#/$defs/stringList" },
+        "requiredContacts": { "$ref": "#/$defs/stringList" },
         "priority": { "type": "integer" },
         "codexNotes": { "type": "string" }
+      }
+    },
+    "codegen": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "language", "namespace", "className", "generatedFile", "userFile", "states", "transitions"],
+      "properties": {
+        "mode": { "type": "string", "const": "two-layer-partial" },
+        "language": { "type": "string", "const": "unity-csharp" },
+        "namespace": { "type": "string" },
+        "className": { "type": "string" },
+        "startState": { "$ref": "#/$defs/id" },
+        "generatedFile": { "type": "string" },
+        "userFile": { "type": "string" },
+        "runtimeModel": { "type": "string" },
+        "generatedLayerResponsibilities": { "$ref": "#/$defs/stringList" },
+        "userLayerResponsibilities": { "$ref": "#/$defs/stringList" },
+        "states": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/codegenState" }
+        },
+        "transitions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/codegenTransition" }
+        }
+      }
+    },
+    "codegenState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "methodPrefix", "enterMethod", "tickMethod", "exitMethod"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "methodPrefix": { "type": "string" },
+        "enterMethod": { "type": "string" },
+        "tickMethod": { "type": "string" },
+        "exitMethod": { "type": "string" }
+      }
+    },
+    "codegenTransition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "from", "to", "priority", "conditionMethod"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "from": {
+          "type": "string",
+          "pattern": "^\\*$|^[a-zA-Z_][a-zA-Z0-9_]*$"
+        },
+        "to": { "$ref": "#/$defs/id" },
+        "priority": { "type": "integer" },
+        "conditionMethod": { "type": "string" }
       }
     }
   }

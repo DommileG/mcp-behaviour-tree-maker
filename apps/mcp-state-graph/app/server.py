@@ -63,8 +63,24 @@ def as_string_list(value: Any) -> list[str]:
     return [str(item).strip() for item in as_list(value) if str(item).strip()]
 
 
-def normalize_id(value: str) -> str:
-    return re.sub(r"[^a-z0-9_]+", "_", value.strip().lower()).strip("_")
+def normalize_id(value: Any) -> str:
+    raw = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(value or ""))
+    return re.sub(r"[^a-z0-9_]+", "_", raw.strip().lower()).strip("_")
+
+
+def to_pascal_case(value: Any, fallback: str = "Ai") -> str:
+    words = [word for word in normalize_id(value).split("_") if word]
+    name = "".join(word[:1].upper() + word[1:] for word in words)
+    if not name:
+        return fallback
+    if name[0].isdigit():
+        return f"{fallback}{name}"
+    return name
+
+
+def get_machine_class_name(task: dict[str, Any]) -> str:
+    base_name = to_pascal_case(task.get("targetObject") or task.get("title") or "AiStateMachine", "Ai")
+    return base_name if base_name.endswith("StateMachine") else f"{base_name}StateMachine"
 
 
 def dedupe_by_id(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -152,6 +168,67 @@ def normalize_project(project: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 
+def build_codegen_contract(project: dict[str, Any], transitions: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    normalized = normalize_project(project)
+    state_ids = {state["id"] for state in normalized["states"] if state.get("id")}
+    if transitions is None:
+        transitions = [
+            transition
+            for transition in normalized["transitions"]
+            if transition.get("from")
+            and transition.get("to")
+            and (transition["from"] == "*" or transition["from"] in state_ids)
+            and transition["to"] in state_ids
+        ]
+
+    class_name = get_machine_class_name(normalized["task"])
+    states = []
+    for index, state in enumerate(normalized["states"]):
+        method_prefix = to_pascal_case(state.get("id") or state.get("name"), f"State{index + 1}")
+        states.append({
+            "id": state.get("id", ""),
+            "methodPrefix": method_prefix,
+            "enterMethod": f"Enter{method_prefix}",
+            "tickMethod": f"Tick{method_prefix}",
+            "exitMethod": f"Exit{method_prefix}",
+        })
+
+    return compact({
+        "mode": "two-layer-partial",
+        "language": "unity-csharp",
+        "namespace": "Game.AI.Generated",
+        "className": class_name,
+        "startState": normalized["states"][0]["id"] if normalized["states"] else "",
+        "generatedFile": f"Assets/Scripts/AI/Generated/{class_name}.generated.cs",
+        "userFile": f"Assets/Scripts/AI/User/{class_name}.cs",
+        "runtimeModel": "Generated partial owns the state machine loop; user partial owns state behavior and transition predicates.",
+        "generatedLayerResponsibilities": [
+            "Hold current state id and elapsed seconds for the active state.",
+            "Call Enter/Tick/Exit methods on the user partial.",
+            "Evaluate global transitions first, then current-state transitions by descending priority.",
+            "Change state and reset StateElapsedSeconds when a transition passes.",
+            "Expose CurrentStateId and StateElapsedSeconds to the user partial.",
+        ],
+        "userLayerResponsibilities": [
+            "Implement each state Enter/Tick/Exit method.",
+            "Implement each transition condition method as a bool predicate.",
+            "Use existing project movement, targeting, random, animation, and data components.",
+            "Do not edit the generated file by hand.",
+        ],
+        "states": states,
+        "transitions": [
+            {
+                "id": transition.get("id", ""),
+                "from": transition.get("from", ""),
+                "to": transition.get("to", ""),
+                "priority": transition.get("priority", 10),
+                "conditionMethod": f"Can{to_pascal_case(transition.get('id'), f'Transition{index + 1}')}",
+            }
+            for index, transition in enumerate(transitions)
+        ],
+    })
+
+
 def safe_project_path(project_id: str) -> Path:
     if not PROJECT_ID_PATTERN.match(project_id):
         raise ValueError("project_id 只能包含英文、数字、下划线、点和短横线，并且不能以符号开头。")
@@ -216,6 +293,7 @@ def export_ai_spec_from_project(project: dict[str, Any]) -> dict[str, Any]:
         "contacts": normalized["contacts"],
         "states": normalized["states"],
         "transitions": transitions,
+        "codegen": build_codegen_contract(normalized, transitions),
     })
 
 
@@ -274,6 +352,9 @@ def validate_project_dict(project: dict[str, Any]) -> dict[str, Any]:
 def generate_prompt_from_project(project: dict[str, Any]) -> str:
     spec = export_ai_spec_from_project(project)
     task = spec.get("task", {})
+    codegen = spec.get("codegen", {})
+    state_methods = codegen.get("states", [])
+    transition_methods = codegen.get("transitions", [])
     lines = [
         "# Unity AI State Machine Specification",
         "",
@@ -287,12 +368,62 @@ def generate_prompt_from_project(project: dict[str, Any]) -> str:
         "",
         str(task.get("goal", "")),
         "",
+        "## Output Architecture",
+        "",
+        "Generate a direct two-layer Unity C# state machine.",
+        "",
+        "Generated layer:",
+        f"- File: `{codegen.get('generatedFile', '')}`",
+        f"- Class: `{codegen.get('namespace', '')}.{codegen.get('className', '')}`",
+        "- Owns state registration, active state, elapsed time, Tick flow, transition priority, global transitions, and state changes.",
+        "- Safe to overwrite from the graph.",
+        "",
+        "User implementation layer:",
+        f"- File: `{codegen.get('userFile', '')}`",
+        f"- Same partial class: `{codegen.get('className', '')}`",
+        "- Users only implement state behavior and transition bool predicates.",
+        "- Preserve existing user method bodies and only add missing methods.",
+        "",
+        "Do not generate a separate IAiAction / IAiCondition component layer for this export unless the target Unity project already requires that pattern.",
+        "",
+        "Required user state methods:",
+        "",
+    ]
+    if state_methods:
+        for state in state_methods:
+            lines.append(
+                f"- State `{state.get('id')}`: `{state.get('enterMethod')}()`, "
+                f"`{state.get('tickMethod')}(float deltaTime)`, `{state.get('exitMethod')}()`"
+            )
+    else:
+        lines.append("- 无")
+    lines.extend(["", "Required user transition methods:", ""])
+    if transition_methods:
+        for transition in transition_methods:
+            lines.append(
+                f"- Transition `{transition.get('id')}`: `{transition.get('conditionMethod')}()` returns bool; "
+                f"{transition.get('from')} -> {transition.get('to')}; priority {transition.get('priority')}"
+            )
+    else:
+        lines.append("- 无")
+
+    lines.extend([
+        "",
+        "## Execution Instructions For Codex",
+        "",
+        "- Before editing, inspect the existing Unity project structure and report planned file changes.",
+        "- Prefer existing project conventions and movement/targeting services over new abstractions.",
+        f"- Generate the overwriteable flow-control partial in `{codegen.get('generatedFile', '')}`.",
+        f"- Create or update the user partial in `{codegen.get('userFile', '')}` without overwriting existing user method bodies.",
+        "- The generated layer should call user methods directly; users only implement state methods and transition bool methods.",
+        "- Do not make broad unrelated refactors.",
+        "",
         "## Machine Readable JSON",
         "",
         "```json",
         json.dumps(spec, ensure_ascii=False, indent=2),
         "```",
-    ]
+    ])
     return "\n".join(lines).strip() + "\n"
 
 
@@ -514,4 +645,3 @@ def build_unity_codegen_context(
 
 if __name__ == "__main__":
     mcp.run()
-
